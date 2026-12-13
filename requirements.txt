@@ -1,8 +1,16 @@
 # Python-Abhängigkeiten der Capture-/Highlight-Pipeline.
+# Python >= 3.12 (Mini-PC: System-Python von Ubuntu 24.04 = 3.12). Python 3.9
+# ist seit Oktober 2025 EOL, und Pillow >= 13 braucht ohnehin >= 3.11.
 # Zusätzlich als System-Tools nötig (NICHT pip): ffmpeg, tesseract-ocr (+ tesseract-ocr-deu).
-opencv-python>=4.9
-numpy>=1.26
+#
+# Die Untergrenzen sind die ersten Versionen ohne bekannte Advisories (OSV,
+# Stand 13.12.2026). Nicht darunter gehen.
+opencv-python>=4.10   # erste Version mit numpy-2-Support
+numpy>=2.0
 pytesseract>=0.3.10
-Pillow>=10.2
-# optional — nur für detect_scorer.py (Vision-gestützte Schützenerkennung):
+Pillow>=13.0.0        # dekodiert die Frames/Screenshots; 11.x hatte ~90 Advisories
+# optional — nur für detect_scorer.py / extract_postmatch.py (Vision-Aufrufe):
 anthropic>=0.40
+# transitiv über anthropic -> httpx; Untergrenzen wegen Advisories:
+certifi>=2026.10.18
+anyio>=4.14.2

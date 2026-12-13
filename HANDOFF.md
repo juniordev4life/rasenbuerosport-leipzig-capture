@@ -62,8 +62,10 @@ LOCAL_COMMAND_FILE=command.json venv/bin/python src/office_agent.py
 
 ## Nächste Schritte
 1. venv im neuen Repo neu anlegen (das alte venv ist pfadgebunden, zieht nicht um):
-   `python3 -m venv venv && venv/bin/pip install -r requirements.txt`
-   (System zusätzlich: ffmpeg, tesseract-ocr + -deu).
+   `python3.12 -m venv venv && venv/bin/pip install -r requirements.txt`
+   (Python >= 3.12 — am Mac ist das nackte `python3` der Command Line Tools
+   3.9 und damit EOL; System zusätzlich: ffmpeg, tesseract-ocr + -deu).
+   Mini-PC-Upgrade einer bestehenden venv: SETUP_MINIPC.md → „Upgrade: venv neu bauen".
 2. WEITGEHEND OBSOLET durch den Anker-Modus (`build_anchor_timeline.py`,
    TRAINING.md Abschnitt 8): Tafeln werden nur noch ERKANNT (selbstkalibrierter
    Team-Box-Anker ab der 0:0-Anstoßtafel), die Torliste kommt aus der App, die
@@ -188,6 +190,8 @@ LOCAL_COMMAND_FILE=command.json venv/bin/python src/office_agent.py
   NICHT aktiv ist — das aktive ist fett) und `LABELS` auf die neuen Positionen
   setzen. Test: `venv/bin/python tests/test_menu_detection.py`.
 - In dieser Umgebung nur `python3` (nicht `python`); cv2 über `venv/bin/python`.
+  Die venv braucht Python >= 3.12 (`requirements.txt`, Kopf): eine 3.9-venv
+  installiert die gepatchten Pillow-Versionen nicht.
 - Git künftig: Feature-Branch + PR. Der Initial-Commit auf `main` ist die
   Bootstrap-Ausnahme.
 

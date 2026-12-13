@@ -57,9 +57,13 @@ fi
 
 # 2) venv (Pipeline braucht cv2)
 if [ -x venv/bin/python3 ]; then
-    ok "venv vorhanden"
+    if venv/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; then
+        ok "venv vorhanden ($(venv/bin/python3 --version 2>&1))"
+    else
+        err "venv laeuft auf $(venv/bin/python3 --version 2>&1) — mindestens 3.12 noetig: rm -rf venv && python3.12 -m venv venv && venv/bin/pip install -r requirements.txt"
+    fi
 else
-    err "venv fehlt: python3 -m venv venv && venv/bin/pip install -r requirements.txt"
+    err "venv fehlt: python3.12 -m venv venv && venv/bin/pip install -r requirements.txt"
 fi
 
 # 3) Capture-Karte angeschlossen?

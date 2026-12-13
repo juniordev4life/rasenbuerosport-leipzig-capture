@@ -50,6 +50,12 @@ sudo apt -y install ffmpeg python3-venv python3-pip git \
 ```
 (`avahi-daemon` = damit der Rechner im LAN als `<hostname>.local` erreichbar ist,
 unabhängig von der wechselnden IP.)
+
+**Python: mindestens 3.12.** Die Pipeline nutzt das System-Python von Ubuntu
+24.04 (`python3` = 3.12.x) — kein zusätzliches Python nötig. Ältere Versionen
+gehen nicht: Python 3.9 ist seit Oktober 2025 ohne Sicherheitsupdates, und die
+gepatchten Pillow-Versionen (>= 13, dekodieren die Frames/Screenshots) brauchen
+mindestens 3.11. Prüfen: `python3 --version`.
 (Hardware-Encode-Treiber: `intel-media-va-driver` (iHD). Entgegen der Faustregel
 „iHD erst ab Gen9/Skylake" treibt iHD 24.1.0 die Broadwell-Iris-6100 für
 H.264-Encode — am echten Gerät verifiziert. Sollte eine künftige Treiberversion
@@ -127,6 +133,55 @@ werden, sonst encodet der Agent in Software-libx264.)
   ```bash
   sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
   ```
+
+### Python-Umgebung (venv) anlegen
+Der Service startet `~/rasenbuerosport-leipzig-capture/venv/bin/python`. Die venv
+einmalig mit dem System-Python (>= 3.12, siehe Abschnitt 3) anlegen:
+```bash
+cd ~/rasenbuerosport-leipzig-capture
+python3 -m venv venv
+venv/bin/python -m pip install -U "pip>=26.2"
+venv/bin/pip install -r requirements.txt
+```
+
+### Upgrade: venv neu bauen (z.B. nach einer Anhebung in `requirements.txt`)
+Eine venv ist an ihr Python gebunden und wird nicht „mitaktualisiert" — bei neuen
+Mindestversionen (Dezember 2026: Python >= 3.12, Pillow >= 13) wird sie neu
+gebaut. Die alte bleibt als `venv.old` liegen, bis das nächste Spiel durch ist.
+**Nicht während eines Spiels oder einer laufenden Verarbeitung** — `stop` beendet
+auch die Pipeline, die der Agent gestartet hat.
+```bash
+cd ~/rasenbuerosport-leipzig-capture
+python3 --version                  # muss 3.12 oder neuer sein
+venv/bin/python --version          # zur Info: Version der alten venv
+pgrep -af "process_highlights|ffmpeg" || echo "nichts aktiv"   # leer abwarten
+git pull                           # Stand mit den neuen requirements.txt holen
+
+systemctl --user stop eafc-agent
+mv venv venv.old
+python3 -m venv venv
+venv/bin/python -m pip install -U "pip>=26.2"
+venv/bin/pip install -r requirements.txt
+
+# Tests (kein Netz, keine Prod-API nötig):
+venv/bin/python tests/test_finalize_penalty.py
+venv/bin/python tests/test_menu_detection.py
+bash tests/test_resume.sh
+
+systemctl --user start eafc-agent
+systemctl --user status eafc-agent
+journalctl --user -u eafc-agent -n 50    # Agent pollt? keine Import-Fehler?
+venv/bin/python -c "import PIL, cv2, numpy; print(PIL.__version__, cv2.__version__, numpy.__version__)"
+```
+Hängengebliebene Uploads (`pending_game_<id>.json`) arbeitet der Agent beim Start
+selbst ab. Nach dem ersten erfolgreichen Spiel mit Highlights: `rm -rf venv.old`.
+
+Zurück auf die alte venv, falls etwas klemmt:
+```bash
+systemctl --user stop eafc-agent
+rm -rf venv && mv venv.old venv
+systemctl --user start eafc-agent
+```
 
 ### Aufnahme-Agent automatisch beim Boot starten (systemd)
 Der Agent (`office_agent.py`) läuft als **User-Service** (kein sudo/root nötig;
