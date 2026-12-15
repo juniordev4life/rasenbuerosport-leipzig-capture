@@ -599,7 +599,11 @@ def main():
                                         "controllers": sorted(p["controller"] for p in d["players"]
                                                               if p.get("controller"))}
                                        for f, d in zip(frames, raw)],
-                       "events": [e.as_dict() for e in events]}, fh, indent=1)
+                       "events": [e.as_dict() for e in events],
+                       # Besitz je Frame: A/B, "-" = loose, "x" = blind (für marker_parser)
+                       "possession": "".join(p.team if p.state == "own" else
+                                             ("x" if p.state == "blind" else "-")
+                                             for p in poss)}, fh, indent=1)
     if args.overlay:
         render_overlay(args.video, frames, raw, events, poss, args.overlay, args.fps,
                        args.ss, args.t)
