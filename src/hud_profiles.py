@@ -106,16 +106,25 @@ HUD_PROFILES = {
         },
     },
     "cross_nation": {
-        # beIN-Optik. Score-Ziffern dunkel-auf-weiss, flankieren das V-Logo
-        # (wie Premier) — hier aber KONTRASTREICH, Template-Abgleich liest sicher.
-        # Ziffern fuer beide Seiten gleich (ein Template-Satz). Minute "MM'" steht
-        # unter dem Schuetzen-Foto: Heim-Tor links, Gast-Tor rechts (gespiegelt).
+        # Tafel: breite Ziffern dunkel-auf-weiss links/rechts vom Logo,
+        # KONTRASTREICH. Heim und Gast sind dieselbe Bitmap, zentriert in ihrer
+        # Zelle (Gast-Zelle 163 px rechts der Heim-Zelle); die Tafel steht bei
+        # Heim- und Gast-Tor an derselben Stelle, nur das Schuetzen-Foto wechselt
+        # die Seite. Templates 0-7 aus echten Tafeln (build_templates_cross.py);
+        # 8/9 fehlen, bis eine echte Tafel sie zeigt. Minute "MM'" steht unter
+        # dem Schuetzen-Foto: Heim-Tor links, Gast-Tor rechts (gespiegelt).
+        #
+        # threshold 0.9 statt 0.5: Ruhende Tafeln treffen die richtige Ziffer mit
+        # >= 0.95, jede falsche mit <= 0.86. Bei 0.5 las die Einblend-Animation
+        # einzelne Frames falsch ("1:4", "4:2"), und eine Ziffer ohne Template
+        # (8/9) wuerde als Nachbar gelesen (5<->6 bei 0.86). Bei 0.9 bleibt
+        # beides "nicht gelesen" statt falsch.
         "score": {
             "mode": "template",
             "home_region": (850, 888, 60, 74),
             "away_region": (1005, 888, 85, 74),
             "templates": os.path.join(TEMPLATES, "cross_nation"),
-            "threshold": 0.5,
+            "threshold": 0.9,
         },
         "minute": {
             "mode": "digit",

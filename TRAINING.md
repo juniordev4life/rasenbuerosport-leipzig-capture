@@ -127,6 +127,13 @@ ergänzt du eine Ziffer:
 
    Heim- und Gast-Ziffern sehen bei Bundesliga/cross gleich aus (ein Glyph dient
    beiden Seiten). Bei `premier` sind es getrennte Sätze (`HOME_SRC`/`AWAY_SRC`).
+   Achtung bei cross: Das Gast-Template muss die Größe der Gast-Region haben (85 px
+   statt 60 px), sonst wird es beim Skalieren anders gestaucht und trifft nicht.
+   `build_templates_cross.py` liest dafür Tafel-Streifen aus
+   `samples/cross_nation_boards/` (Stand im Dateinamen) und schneidet eine Gast-Ziffer,
+   die nur auf der Heim-Seite vorkam, 163 px weiter links aus. Neue Ziffer (8/9):
+   Tafel-Streifen x700..1220, y860..990 eines ruhenden Boards dort ablegen und das
+   Skript laufen lassen.
    Die Crop-Region (`HOME`/`AWAY` im Builder) entspricht der `home_region`/
    `away_region` im jeweiligen Profil in `hud_profiles.py`.
 
