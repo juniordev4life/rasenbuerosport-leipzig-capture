@@ -32,8 +32,10 @@ Env:
   EVENTS_OUT       Ziel-JSON der Torliste (Default events_postmatch.json)
   SKIP_EVENTS=1    nur Stats-Frames, kein Vision-Call (z.B. wenn Taps existieren)
   ANTHROPIC_API_KEY  für den Vision-Call (Pflicht, außer SKIP_EVENTS)
-  EVENTS_MODEL     Default claude-sonnet-5 (gegen Sonnet 4.6 geprueft: fc27_1 7/7, fc27_2 3/3 Tore identisch;
-                   Sonnet 4.6 validiert: bl-11-10 21/21 Tore)
+  EVENTS_MODEL     Default claude-sonnet-5-5 (2026-12-16 gegen Sonnet 5 geprueft, mit der Regel
+                   zum durchgestrichenen Ball: fc27_1 7/7, fc27_2 3/3; Sonnet 5 im selben Lauf
+                   fc27_2 2/3. Ohne die Regel zaehlte 5.5 den verschossenen Elfmeter 68' mit.
+                   Frueher: Sonnet 5 gegen 4.6 fc27_1 7/7, fc27_2 3/3; 4.6 bl-11-10 21/21)
   MAX_EVENT_FRAMES Obergrenze Bilder an Claude (Default 12)
 """
 import atexit
@@ -58,8 +60,11 @@ FPS = float(os.environ.get("FPS", "2"))
 STATS_DIR = os.environ.get("STATS_DIR", "stats_postmatch")
 EVENTS_OUT = os.environ.get("EVENTS_OUT", "events_postmatch.json")
 SKIP_EVENTS = os.environ.get("SKIP_EVENTS") == "1"
-EVENTS_MODEL = os.environ.get("EVENTS_MODEL", "claude-sonnet-5")
+EVENTS_MODEL = os.environ.get("EVENTS_MODEL", "claude-sonnet-5-5")
 MAX_EVENT_FRAMES = int(os.environ.get("MAX_EVENT_FRAMES", "12"))
+# Lehnt das Modell ab, beantwortet serverseitig ein Ersatzmodell die Anfrage
+# (fuer Sonnet 5.5 die empfohlene Form).
+FALLBACK = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
 
 LABEL_DIR = os.path.join(TEMPLATES, "menu", "labels")
 LABELS = {                                    # Soll-Position (x, y) je Label-Template, 1920x1080
@@ -86,6 +91,8 @@ EA Sports FC match (1920x1080, German UI). Layout:
   order (top = earliest). HOME-team events sit in the LEFT column (name left
   of the icon/minute), AWAY-team events in the RIGHT column.
 - GOALS carry a small football icon next to the minute (e.g. "H. Kane  (ball) 3'").
+- A football icon with an X across it (crossed-out ball) is a MISSED PENALTY
+  or a disallowed goal, NOT a goal — IGNORE it. Only a plain ball counts.
 - SUBSTITUTIONS show two stacked names with up/down arrows — IGNORE them.
 - Cards and other events without the football icon — IGNORE them.
 - Screens with "SPIEL-STATISTIKEN WERDEN INITIALISIERT" are loading — skip.
@@ -256,6 +263,30 @@ def dedupe_events(paths):
     return distinct
 
 
+def score_mismatch(goals, final_score):
+    """Widerspruch zwischen Torliste und Kopfzeilen-Endstand, sonst None.
+
+    Mehr Tore als laut Endstand heisst: ein Nicht-Tor wurde mitgezaehlt (etwa
+    ein verschossener Elfmeter, durchgestrichener Ball). Weniger ist erlaubt:
+    die Liste kann mitten im Scrollen fehlen (siehe EVENTS_PROMPT).
+
+    @param {list} goals - [{team, minute, scorer}]
+    @param {dict|None} final_score - {home, away}
+    @returns {str|None} Beschreibung des Widerspruchs
+    @example
+    score_mismatch([{"team": "home"}] * 3, {"home": 2, "away": 0})
+    # "home: 3 Tore in der Liste, Endstand 2"
+    """
+    if not final_score:
+        return None
+    problems = []
+    for side in ("home", "away"):
+        n = sum(1 for g in goals if g.get("team") == side)
+        if n > final_score.get(side, 0):
+            problems.append(f"{side}: {n} Tore in der Liste, Endstand {final_score.get(side, 0)}")
+    return "; ".join(problems) or None
+
+
 def ask_claude(paths):
     """Schickt die Events-Frames an Claude Vision, gibt das geparste Ergebnis
     zurueck: {final_score: {home, away}, goals: [{team, minute, scorer}]}.
@@ -282,9 +313,9 @@ def ask_claude(paths):
     content.append({"type": "text", "text": EVENTS_PROMPT})
 
     client = anthropic.Anthropic()
-    response = client.messages.create(
-        model=EVENTS_MODEL,
-        max_tokens=8000,                      # Denken + JSON; Sonnet-5-Tokenizer zaehlt ~30 % mehr
+    response = client.beta.messages.create(
+        model=EVENTS_MODEL, **FALLBACK,
+        max_tokens=8000,                      # Denken + JSON; Sonnet-5-Tokenizer zaehlt ~30 % mehr als 4.6
         thinking={"type": "adaptive"},
         output_config={"format": {"type": "json_schema", "schema": EVENTS_SCHEMA}},
         messages=[{"role": "user", "content": content}],
@@ -348,8 +379,8 @@ def read_penalty_shootout(paths):
     content.append({"type": "text", "text": PENALTY_PROMPT})
     try:
         client = anthropic.Anthropic()
-        response = client.messages.create(
-            model=EVENTS_MODEL, max_tokens=3000, thinking={"type": "adaptive"},
+        response = client.beta.messages.create(
+            model=EVENTS_MODEL, **FALLBACK, max_tokens=3000, thinking={"type": "adaptive"},
             output_config={"format": {"type": "json_schema", "schema": PENALTY_SCHEMA}},
             messages=[{"role": "user", "content": content}])
         text = next(b.text for b in response.content if b.type == "text")
@@ -417,6 +448,9 @@ def main():
             final_score = result.get("final_score")
             fs = f"{final_score['home']}:{final_score['away']}" if final_score else "?"
             print(f"[postmatch] {len(goals)} Tore extrahiert, Endstand laut Kopfzeile {fs}.")
+            mismatch = score_mismatch(goals, final_score)
+            if mismatch:
+                print(f"[postmatch] WARNUNG: Torliste passt nicht zum Endstand ({mismatch}).")
         except Exception as e:
             print(f"[postmatch] Vision-Extraktion fehlgeschlagen: {e}")
 
