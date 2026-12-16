@@ -1,0 +1,7 @@
+[
+  {"score": "1:0", "scorer_color": "yellow", "assist_color": "purple", "note": "Quelle: App; am Video bestätigt, Lila gibt klar die Vorlage"},
+  {"score": "1:1", "scorer_color": "pink",   "assist_color": "cyan",   "note": "Quelle: App; am Video bestätigt"},
+  {"score": "2:1", "scorer_color": "purple", "assist_color": "none",   "note": "Quelle: App; am Video bestätigt"},
+  {"score": "2:2", "scorer_color": "cyan",   "assist_color": "pink",   "note": "Quelle: Video; die App hatte Pink als Schützen, Pink gab aber die Vorlage"},
+  {"score": "2:3", "scorer_color": "pink",   "assist_color": "cyan",   "note": "Quelle: App; am Video bestätigt; Jubel übersprungen, Torzeit aus der Tafel"}
+]

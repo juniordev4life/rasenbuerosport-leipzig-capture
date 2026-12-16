@@ -185,30 +185,40 @@ Konfidenz aus. Sitzt das daneben, Skin per `--hud <profil>` erzwingen (Abschnitt
 
 ## 7. Schützenerkennung evaluieren (optionale Stufe 2)
 
-Die KI-gestützte Schützenerkennung (`detect_scorer.py`) ist ein Gerüst und noch
-nicht in `make_highlights` verdrahtet — bewusst erst messen, dann entscheiden.
-So misst du die Trefferquote an echtem Material gegen Wahrheits-Labels:
+Die KI-gestützte Schützenerkennung (`detect_scorer.py`) ist für 2v2 mit vier
+Controller-Farben gebaut (gelb, lila, cyan, pink), aber noch nicht in
+`make_highlights` verdrahtet: erst messen, dann entscheiden. Sie braucht den
+exakten Torzeitpunkt aus `goal_parser.py` (`netTime`), sonst zeigen die Frames
+den Jubel statt den Schuss.
 
 ```bash
-# labels.json: je Tor ein Eintrag, Zuordnung über den Stand (siehe labels_example.json)
-ANTHROPIC_API_KEY=... \
-venv/bin/python src/detect_scorer.py eval videos/bl-test-1.mov \
-  goals_bl-test-1.json labels.json
+# 1) Torzeitpunkte: goals.json aus build_score_timeline, dann goal_parser
+venv/bin/python src/goal_parser.py videos/spiel.mov --goals goals.json \
+  --markers markers.json --owner yellow=home,purple=home,cyan=away,pink=away \
+  --out scorers.json
+# 2) Optional ohne API: die gesendeten Frames ansehen
+venv/bin/python src/detect_scorer.py frames videos/spiel.mov scorers.json --dump frames/
+# 3) Messen (Anmeldung vorher im eigenen Terminal: ant auth login oder ANTHROPIC_API_KEY)
+venv/bin/python src/detect_scorer.py eval videos/spiel.mov scorers.json labels.json \
+  --owner yellow=home,purple=home,cyan=away,pink=away
 ```
 
-Label-Format (`labels_example.json`):
+Label-Format (`labels_example.json`, echte Labels in
+`fixtures/scorer_labels_*.json`): je Tor ein Eintrag, Zuordnung über den Stand.
+`assist_color` darf `none` oder `unknown` sein.
 
 ```json
 [
-  { "score": "1:0", "scorer_color": "red",  "assist_color": "blue" },
-  { "score": "2:1", "scorer_color": "unknown", "assist_color": "none" }
+  { "score": "1:0", "scorer_color": "yellow",  "assist_color": "purple" },
+  { "score": "2:1", "scorer_color": "unknown", "assist_color": "unknown" }
 ]
 ```
 
-Die Ausgabe zeigt die Gesamt-Trefferquote und — wichtiger — die Quote bei hoher
-Konfidenz (`SCORER_CONF`, Default 0.8). Das ist die Hybrid-Kennzahl: hohe
+Die Ausgabe zeigt die Gesamt-Trefferquote und, wichtiger, die Quote bei hoher
+Konfidenz (`SCORER_CONF`, Default 0.7). Das ist die Hybrid-Kennzahl: hohe
 Konfidenz automatisch übernehmen, den Rest dem App-Tap / Review überlassen.
-Modell über `SCORER_MODEL` wählbar.
+Modell über `SCORER_MODEL` (Default `claude-sonnet-5-5`), Denktiefe über
+`SCORER_EFFORT` (Default `high`).
 
 ---
 

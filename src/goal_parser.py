@@ -146,14 +146,20 @@ def main():
         t0 = max(prev_board + 1, board - WINDOW_MAX)
         prev_board = board
         change = gev.score_change_time(digit_samples(args.video, t0, board, g["scoredBy"]))
-        entry = {**g, "bugChange": change, "netTime": None, "scorerColour": None}
+        entry = {**g, "bugChange": change, "netTime": None, "timeSource": None,
+                 "scorerColour": None}
+        net = None
         if change is not None:
-            net = gev.net_time(change)
+            net, entry["timeSource"] = gev.net_time(change), "bug"
+        elif g.get("goalMoment") is not None:
+            net, entry["timeSource"] = gev.board_net_time(float(g["goalMoment"])), "board"
+        if net is not None:
             team = {c for c, side in owner.items() if side == g["scoredBy"]}
             touches = scorer_touches(args.video, net, by_t)
             entry.update(netTime=round(net, 1),
                          scorerColour=gev.last_touch(touches, team, net))
         print(f"{g['score']:>5} {g['scoredBy']:4} Tafel {board:6.1f}s  Bug {change}  "
+              f"Tor {entry['netTime']} ({entry['timeSource']})  "
               f"Schütze {entry['scorerColour']}")
         out.append(entry)
     if args.out:

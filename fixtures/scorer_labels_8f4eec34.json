@@ -1,0 +1,9 @@
+[
+  {"score": "0:1", "scorer_color": "pink",   "assist_color": "cyan",   "note": "Quelle: App; Vorlage am Video schwer lesbar, Marker cyan und yellow an derselben Stelle"},
+  {"score": "1:1", "scorer_color": "purple", "assist_color": "yellow", "note": "Quelle: manuelle Eingabe in der App"},
+  {"score": "1:2", "scorer_color": "cyan",   "assist_color": "pink",   "note": "Quelle: App; vorher falsch als pink gelabelt (aus den Frames)"},
+  {"score": "2:2", "scorer_color": "yellow", "assist_color": "purple", "note": "Quelle: manuelle Eingabe in der App"},
+  {"score": "3:2", "scorer_color": "purple", "assist_color": "yellow", "note": "Quelle: App; Schütze am Video bestätigt; Vorlage none vertretbar, erst ein Trick brachte die Schussposition"},
+  {"score": "3:3", "scorer_color": "pink",   "assist_color": "cyan",   "note": "Quelle: manuelle Eingabe in der App"},
+  {"score": "4:3", "scorer_color": "purple", "assist_color": "yellow", "note": "Quelle: App; Jubel übersprungen, Torzeit aus der Tafel"}
+]

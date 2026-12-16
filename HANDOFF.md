@@ -45,8 +45,10 @@ Schützenerkennung.
   (`process_highlights.py`, eigener Prozess): make_highlights → Reel → gsutil-
   Upload (public) → PATCH `video_status` (processing → ready + `highlight_url`,
   sonst failed). Vision-only MVP — Schütze-Banner ist Stufe 2 (Nächste Schritte 5).
-- `detect_scorer.py` — KI-Schützenerkennung (Claude Sonnet), eval-Modus misst
-  die Trefferquote gegen Wahrheits-Labels. Läuft erst mit Material + API-Key.
+- `detect_scorer.py` — KI-Schützenerkennung für 2v2 (vier Marker-Farben,
+  Claude Sonnet 5.5, Schwelle 0,7, Frames ab `netTime` aus `goal_parser.py`). eval-Modus misst
+  die Trefferquote gegen Wahrheits-Labels (`fixtures/scorer_labels_*.json`).
+  Läuft erst mit API-Anmeldung; Stand in `docs/GOALS_SPIKE.md` Abschnitt 5.
 
 ## Pipeline starten (Beispiel)
 ```bash
@@ -207,7 +209,7 @@ Pfade sind CWD-unabhängig über `src/paths.py` verankert.
   — Tor-Erkennung (Anker-Modus / klassisch / App-Merge).
 - `src/cut_highlights.py` — Schnitt + Banner. `src/detect_skin.py` /
   `src/hud_profiles.py` — Skin-Erkennung + Profile. `src/detect_scorer.py` —
-  2v2-Schützen-Gerüst (Stufe 2).
+  2v2-Schützen per Vision (Stufe 2, Eval offen).
 - `src/tools/build_templates*.py` — Dev-Tools, erzeugen Ziffern-Templates aus
   `samples/`.
 - `templates/` CV-Templates · `assets/` Branding (intro/outro/overlay) ·

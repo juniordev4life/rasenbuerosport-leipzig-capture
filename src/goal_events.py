@@ -22,6 +22,10 @@ import numpy as np
 STABLE_FRAMES = 10     # so viele sichtbare Frames müssen die neue Ziffer zeigen
 SAME_GLYPH_IOU = 0.75  # darunter gilt die Ziffer als andere (2 vs 3 liegt bei ~0,6)
 BUG_LAG = 2.2          # s vom Ball über der Linie bis zum Wechsel im Spielstand-Bug
+# Ohne Bug-Wechsel vor der Tafel wurde der Jubel sofort übersprungen; dann
+# liegt goalMoment (letzter Frame mit HUD) knapp hinter dem Tor. Gemessen an
+# zwei Toren: 2,5 s (8f4eec34 4:3) und 1,7 s (73cc5e91 2:3).
+BOARD_LAG = 2.0
 
 FEET_DX = 40           # px links/rechts der Marker-Spitze
 FEET_DY = (25, 110)    # px unter der Marker-Spitze: Körper bis Füße
@@ -49,7 +53,9 @@ def score_change_time(samples: list[DigitSample]) -> float | None:
     nicht stören: Die neue Ziffer ist die des letzten sichtbaren Frames, vor
     dem STABLE_FRAMES sichtbare Frames dieselbe Ziffer zeigen. Von dort geht
     es zurück, bis eine andere Ziffer kommt. Unsichtbare Frames (Jubel,
-    Wiederholung) werden übersprungen. None, wenn kein stabiler Stand da ist.
+    Wiederholung) werden übersprungen. None, wenn kein stabiler Stand da ist
+    oder im Fenster keine andere Ziffer davor steht (der Bug sprang erst nach
+    der Tafel um, z.B. weil der Jubel übersprungen wurde).
     """
     vis = [s for s in samples if s.visible]
     end = None
@@ -64,14 +70,34 @@ def score_change_time(samples: list[DigitSample]) -> float | None:
     hit = None
     for i in range(end, -1, -1):
         if glyph_iou(vis[i].ink, new) < SAME_GLYPH_IOU:
-            break
+            # Davor muss der alte Stand stabil zu sehen sein. Ein paar fremde
+            # Frames allein sind das Einblenden nach der vorigen Tafel.
+            return hit if _stable_other(vis[:i + 1], new) else None
         hit = vis[i].t
-    return hit
+    return None  # nur eine Ziffer im ganzen Fenster: kein Wechsel gesehen
+
+
+def _stable_other(vis: list[DigitSample], new: np.ndarray) -> bool:
+    """Gibt es STABLE_FRAMES aufeinanderfolgende gleiche Ziffern, die nicht new sind?"""
+    for k in range(len(vis) - 1, STABLE_FRAMES - 2, -1):
+        ref = vis[k].ink
+        if glyph_iou(ref, new) >= SAME_GLYPH_IOU:
+            continue
+        if all(glyph_iou(ref, vis[j].ink) > SAME_GLYPH_IOU
+               for j in range(k - STABLE_FRAMES + 1, k)):
+            return True
+    return False
 
 
 def net_time(bug_change: float) -> float:
     """Geschätzter Moment, in dem der Ball die Linie überquert."""
     return bug_change - BUG_LAG
+
+
+def board_net_time(goal_moment: float) -> float:
+    """Ersatz, wenn der Bug vor der Tafel nicht umsprang (Jubel übersprungen).
+    Grober als net_time: nur an zwei Toren gemessen, Streuung ~±0,5 s."""
+    return goal_moment - BOARD_LAG
 
 
 def touching_colour(ball: tuple[float, float],

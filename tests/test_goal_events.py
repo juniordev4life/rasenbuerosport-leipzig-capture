@@ -66,6 +66,24 @@ class ScoreChangeTime(unittest.TestCase):
         s = series([("0", 3), (None, 20), ("1", 3)])
         self.assertIsNone(gev.score_change_time(s))
 
+    def test_no_change_in_window_returns_none(self):
+        # Jubel übersprungen: der Bug zeigt bis zur Tafel den alten Stand
+        s = series([(None, 5), ("3", 60), (None, 40)])
+        self.assertIsNone(gev.score_change_time(s))
+
+    def test_fade_in_then_unchanged_returns_none(self):
+        # 4:3 in 8f4eec34: Einblenden nach der 3:3-Tafel, dann bis zur 4:3-Tafel
+        # nur die alte 3 (Jubel übersprungen) -> kein Wechsel
+        s = series([(None, 5), ("half0", 3), ("3", 60), (None, 40)])
+        self.assertIsNone(gev.score_change_time(s))
+
+    def test_change_animation_between_stable_states(self):
+        s = series([("0", 30), ("half0", 2), ("1", 30)])
+        self.assertAlmostEqual(gev.score_change_time(s), 3.2)
+
+    def test_board_fallback_subtracts_board_lag(self):
+        self.assertAlmostEqual(gev.board_net_time(906.0), 906.0 - gev.BOARD_LAG)
+
     def test_net_time_subtracts_lag(self):
         self.assertAlmostEqual(gev.net_time(57.2), 55.0)
 
