@@ -139,7 +139,7 @@ LOCAL_COMMAND_FILE=command.json venv/bin/python src/office_agent.py
    den unvollständigen Events-Tab), (2) gelesener Stand vor Diff (Premier-
    Zusammenfassungen ergaben 3 Phantomtore, 10:10 statt 8:9), (3) cross-
    Minuten mit psm 8 und 7 gegengelesen (11' wurde als 1' gelesen, 21'/61'/
-   71' gar nicht). Premier-Minuten: 13/17, keine falsch. OFFEN:
+   71' gar nicht). Premier-Minuten: 14/17, keine falsch (gleiche Minute 120' für 8:8 und 8:9 erlaubt, braucht API fix/timeline-same-minute). OFFEN:
    build_anchor_timeline (Highlights-Anker) verlangt ebenfalls eine 0:0-Tafel.
 5. ERLEDIGT (MVP, Vision-only): Highlights verdrahtet. Nach dem Stop startet der
    Agent `process_highlights.py` (eigener Prozess): `make_highlights` → Reel →

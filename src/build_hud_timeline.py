@@ -18,8 +18,7 @@ mit psm 8 und 7 gegengelesen, siehe board_minute.py).
 Stand 2026-12-16 an sechs Aufnahmen (fc27_1, fc27_2, 8f4eec34, 73cc5e91,
 a113920f, 19313e64): 44/44 Tore mit richtiger Seite und richtigem Stand, keine
 Phantomtore. Minuten: cross_nation 27/27 gelesen, alle ueberpruefbaren richtig;
-premier 13/17 (keine falsche, 3 OCR-Luecken, eine gleiche Minute 120' faellt
-an der API-Chronologie raus).
+premier 14/17 (keine falsche, 3 OCR-Luecken).
 Der Schuetze ist bei 1v1 der EINZIGE Spieler der Seite (aus PLAYERS); bei
 mehreren bleibt er offen (dann ist Option B nicht zustaendig — 2v2 nutzt weiter
 die Events-Seite).
@@ -343,15 +342,16 @@ for b in boards[start + 1:]:
         a += 1
     timeline.append(goal_entry(team, h, a, block_minute(b), b, {"home": round(hd, 1), "away": round(ad, 1)}))
 
-# Minuten plausibilisieren: streng aufsteigend, Ausreisser auf None. Schuetzt das
-# Finalize (validateScoreTimeline verlangt STRENGE Chronologie fuer Eintraege MIT
-# Minute, gleiche Minute -> 400) und wirft OCR-Faulleser raus. Zwei Tore in einer
-# Minute (19313e64: 8:8 und 8:9, beide 120') verlieren darum die zweite Minute.
-# Die Minute ist nur Deko — ein Tor ohne Minute zaehlt weiter fuer Stand/ELO.
+# Minuten plausibilisieren: aufsteigend, Ausreisser auf None. Schuetzt das
+# Finalize (validateScoreTimeline lehnt Rueckspruenge ab) und wirft OCR-Faulleser
+# raus. GLEICHE Minute ist erlaubt (API ab fix/timeline-same-minute): FC zeigt in
+# der Nachspielzeit weiter 120' (19313e64: 8:8 und 8:9 beide 120', das zweite
+# fiel in der Nachspielzeit). Die Minute ist nur Deko — ein Tor ohne Minute
+# zaehlt weiter fuer Stand/ELO.
 last_min = 0
 for e in timeline:
     m = e["minute"]
-    if m is not None and m > last_min:
+    if m is not None and m >= last_min:
         last_min = m
     else:
         e["minute"] = None
