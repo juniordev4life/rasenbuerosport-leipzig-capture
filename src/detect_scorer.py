@@ -32,6 +32,11 @@ Eval gegen von Hand geprüfte Tore:
     venv/bin/python src/detect_scorer.py eval <video> <scorers.json> <labels.json> \\
         --owner yellow=home,purple=home,cyan=away,pink=away [--out antworten.json]
 
+Statt --owner geht --players <aufstellung.json>: die Aufstellung aus
+/recording/timeline mit der Controller-Farbe aus der App-Lobby. Dann kommen
+die Seiten aus der Aufstellung, und am Ende steht, welcher Person welches Tor
+zugeordnet würde (controller_owners.attribute_goal).
+
 --out speichert alle Einzelantworten; `rescore` bewertet sie später gegen
 geänderte Labels neu, ohne neuen API-Aufruf.
 
@@ -56,6 +61,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import marker_parser  # noqa: E402
+from controller_owners import attribute_goal, colour_sides, missing_colours  # noqa: E402
 
 MODEL = os.environ.get("SCORER_MODEL", "claude-sonnet-5-5")
 EFFORT = os.environ.get("SCORER_EFFORT", "high")
@@ -402,6 +408,46 @@ def _owner(arg):
     return dict(kv.split("=") for kv in arg.split(","))
 
 
+def load_players(path):
+    """Aufstellung aus einer JSON-Datei: die Liste selbst, {"players": [...]}
+    oder die ganze API-Antwort {"data": {"players": [...]}}."""
+    data = json.load(open(path))
+    if isinstance(data, dict):
+        data = (data.get("data") or data).get("players") or []
+    return data
+
+
+def person_summary(results, players, out=print):
+    """Tore pro Person nach controller_owners.attribute_goal ausgeben.
+
+    results: Einträge {"score", "side", "result"}; ohne "side" (alte
+    --out-Dateien) entfällt die Seitenprüfung. Gibt {username: Tore} zurück."""
+    tally = Counter()
+    open_goals = 0
+    out("\nZuordnung Farbe -> Person (nur automatisch übernommene Schützen):")
+    for r in results:
+        pred = revote(r["result"])
+        a = attribute_goal(pred, players, r.get("side"))
+        if a["scorer"]:
+            name = a["scorer"].get("username") or a["scorer"].get("player_id")
+            tally[name] += 1
+            assist = a["assist"] and (a["assist"].get("username") or a["assist"].get("player_id"))
+            out(f"{r['score']:>6} | {a['scorer_color']:>7} -> {name}"
+                + (f", Vorlage {assist}" if assist else ""))
+        else:
+            open_goals += 1
+            out(f"{r['score']:>6} | {a['scorer_color']:>7} -> offen (Nachfrage in der App)")
+    for name, n in tally.most_common():
+        out(f"  {name}: {n} {'Tor' if n == 1 else 'Tore'}")
+    if open_goals:
+        out(f"  offen: {open_goals}")
+    missing = missing_colours(players)
+    if missing:
+        out("  ohne Farbe in der Lobby: "
+            + ", ".join(p.get("username") or p.get("player_id") for p in missing))
+    return dict(tally)
+
+
 def revote(pred, agree=AGREE):
     """Abstimmung aus den gespeicherten Einzelantworten neu rechnen, damit
     rescore auch geänderte Regeln anwendet. Ohne Einzelantworten unverändert."""
@@ -504,8 +550,16 @@ def save_results(path, meta, results):
 
 
 def evaluate(video, goals_json, labels_json, owner, label=True, dump_dir=None,
-             conf_threshold=CONF_THRESHOLD, out_json=None, votes=VOTES):
-    """detect_scorer_votes über alle Tore mit Label, dann score_results."""
+             conf_threshold=CONF_THRESHOLD, out_json=None, votes=VOTES, players=None):
+    """detect_scorer_votes über alle Tore mit Label, dann score_results.
+    Mit `players` (Aufstellung samt Controller-Farbe) kommt `owner` aus der
+    Aufstellung, und person_summary nennt die Personen."""
+    if players is not None:
+        owner = colour_sides(players)
+        if not owner:
+            # Ohne Farbe kennt kein Tor seine Kandidaten — jeder Vision-Aufruf
+            # wäre bezahlt und nutzlos.
+            raise SystemExit("Aufstellung ohne Controller-Farben — kein Aufruf gestartet.")
     goals = [g for g in json.load(open(goals_json)) if g.get("type", "goal") == "goal"]
     labels = json.load(open(labels_json))
     keys = {_key(l["score"]) for l in labels}
@@ -524,7 +578,8 @@ def evaluate(video, goals_json, labels_json, owner, label=True, dump_dir=None,
         team = {c for c, s in owner.items() if s == g["scoredBy"]}
         times, jpegs = goal_frames(video, g, label, dump_dir)
         pred = detect_scorer_votes(jpegs, times, team, g["scoredBy"], votes=votes)
-        results.append({"score": g["score"], "times": times, "result": pred})
+        results.append({"score": g["score"], "side": g["scoredBy"], "times": times,
+                        "result": pred})
         print(f"  {g['score']}: {pred['scorer_color']} {pred['scorer_votes']}/{pred['votes']}",
               file=sys.stderr, flush=True)
         if out_json:  # nach jedem Tor, damit ein Abbruch nichts verliert
@@ -533,7 +588,10 @@ def evaluate(video, goals_json, labels_json, owner, label=True, dump_dir=None,
     for r in results:
         if not r["result"]:
             print(f"{r['score']:>6} | (kein Label)")
-    return score_results(done, labels, conf_threshold, meta=meta)
+    tally = score_results(done, labels, conf_threshold, meta=meta)
+    if players is not None:
+        person_summary(done, players)
+    return tally
 
 
 def main():
@@ -543,13 +601,16 @@ def main():
     ev.add_argument("video")
     ev.add_argument("goals", help="Ausgabe von goal_parser.py --out")
     ev.add_argument("labels")
-    ev.add_argument("--owner", required=True, help="Farbe=Seite, z.B. yellow=home,cyan=away")
+    who = ev.add_mutually_exclusive_group(required=True)
+    who.add_argument("--owner", help="Farbe=Seite, z.B. yellow=home,cyan=away")
+    who.add_argument("--players", help="Aufstellung mit Controller-Farben (/recording/timeline)")
     ev.add_argument("--no-labels", action="store_true", help="Marker nicht beschriften")
     ev.add_argument("--dump", default=None, help="Ordner für die gesendeten Frames")
     ev.add_argument("--out", default=None, help="alle Antworten als JSON speichern")
     rs = sub.add_parser("rescore", help="gespeicherte Antworten (--out) neu bewerten")
     rs.add_argument("answers")
     rs.add_argument("labels")
+    rs.add_argument("--players", default=None, help="Aufstellung für die Personen-Zuordnung")
     fr = sub.add_parser("frames", help="nur die Frames erzeugen (ohne API-Aufruf)")
     fr.add_argument("video")
     fr.add_argument("goals")
@@ -558,11 +619,15 @@ def main():
     args = ap.parse_args()
 
     if args.cmd == "eval":
-        evaluate(args.video, args.goals, args.labels, _owner(args.owner), not args.no_labels,
-                 args.dump, out_json=args.out)
+        players = load_players(args.players) if args.players else None
+        evaluate(args.video, args.goals, args.labels,
+                 _owner(args.owner) if args.owner else None, not args.no_labels,
+                 args.dump, out_json=args.out, players=players)
     elif args.cmd == "rescore":
         saved = json.load(open(args.answers))
         score_results(saved["goals"], json.load(open(args.labels)), meta=saved)
+        if args.players:
+            person_summary(saved["goals"], load_players(args.players))
     else:
         for g in json.load(open(args.goals)):
             if g.get("type", "goal") == "goal":

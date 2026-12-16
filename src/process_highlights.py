@@ -6,9 +6,12 @@ Ablauf für ein Spiel:
      - Stats-Screens (Übersicht/Pässe/Abwehr) -> Bucket -> POST /recording/stats
        (ersetzt den Foto-Upload, schaltet den Match-Report frei)
      - OHNE Taps zusätzlich: Events-Tab -> Claude Vision -> Torliste
-       (Zero-Tracking). 1v1: Seite == einziger Spieler der Seite. Bei
-       pending-Spielen wird die Timeline per POST /recording/finalize
-       nachgetragen (Ergebnis + nachgelagerte ELO).
+       (Zero-Tracking, nur noch Fallback).
+     Torliste ohne Taps aus den Anstoss-Tafeln (build_hud_timeline, jede
+     Aufstellung). 1v1: Schuetze == einziger Spieler der Seite. 2v1/2v2:
+     Schuetze und Vorlage per Controller-Farbe (scorer_attribution.py).
+     Bei pending-Spielen wird die Timeline per POST /recording/finalize
+     nachgetragen (Ergebnis + nachgelagerte ELO).
   2) make_highlights.py -> Reel (ANKER-MODUS, sobald eine Torliste existiert —
      aus Taps ODER aus dem Events-Screen; sonst klassische Erkennung)
   3) Reel per gsutil öffentlich in den Bucket laden
@@ -38,6 +41,8 @@ import tempfile
 import time
 import urllib.request
 
+from controller_owners import colour_owners, missing_colours
+from scorer_attribution import attribute_timeline, video_bug_change, video_predict, vision_enabled
 from detect_skin import detect_skin_from_dir
 from make_highlights import FPS, extract_frames
 from paths import script
@@ -333,8 +338,63 @@ def finalize_if_pending(timeline, data, post, penalty_fields=None):
         print(f"[pipeline] Spiel finalisiert: {finalized.get('score_home')}:{finalized.get('score_away')}")
 
 
+def log_controller_colours(players):
+    """Controller-Farben aus der App-Lobby ins Log (2v1/2v2). So zeigt jeder
+    Live-Lauf, ob die Farben ankommen; die Zuordnung selbst macht
+    attribute_scorers.
+
+    @param {object[]} players - Aufstellung aus /recording/timeline
+    @returns {dict} Farbe -> Username
+    @example
+    log_controller_colours(players)  # [pipeline] Controller-Farben: pink=Jay, ...
+    """
+    owners = {c: p.get("username") or p.get("player_id")
+              for c, p in colour_owners(players).items()}
+    missing = [p.get("username") or p.get("player_id") for p in missing_colours(players)]
+    print("[pipeline] Controller-Farben: "
+          + (", ".join(f"{c}={n}" for c, n in owners.items()) or "keine")
+          + (f" (ohne Farbe: {', '.join(missing)})" if missing else ""))
+    return owners
+
+
+def attribute_scorers(timeline, players, skin, base, app_path, env=None):
+    """2v1/2v2: Schütze und Vorlage per Controller-Farbe nachtragen
+    (scorer_attribution.py) und app_path neu schreiben. Ohne API-Key oder mit
+    SCORER_VISION=0 bleibt die Timeline unverändert (Schützen offen). Die
+    Einzelantworten gehen nach scorers_<base>.json.
+
+    @param {object[]} timeline - Ausgabe von build_hud_timeline
+    @param {object[]} players - Aufstellung mit controller_color
+    @param {string|null} skin - erkannter HUD-Skin
+    @param {string} base - Datei-Basisname (z.B. game_<recId>)
+    @param {string} app_path - Ziel der App-Timeline (app_<base>.json)
+    @param {dict|None} env - Umgebung für vision_enabled (Default os.environ)
+    @returns {object[]} Timeline, ggf. mit scored_by/assist_by
+    @example
+    timeline = attribute_scorers(timeline, players, "cross_nation", "game_abc", "app_game_abc.json")
+    """
+    if not vision_enabled(env):
+        print("[pipeline] Schützen-Erkennung aus (SCORER_VISION=0 oder kein "
+              "ANTHROPIC_API_KEY) — Schützen bleiben offen.")
+        return timeline
+    try:
+        timeline, report = attribute_timeline(
+            timeline, players, skin, video_bug_change(VIDEO), video_predict(VIDEO))
+    except Exception as e:  # Importfehler o.ae.: lieber ohne Schützen finalisieren
+        print(f"[pipeline] Schützen-Erkennung fehlgeschlagen ({e}) — Schützen bleiben offen.")
+        return timeline
+    with open(f"scorers_{base}.json", "w") as f:
+        json.dump(report, f, indent=1)
+    with open(app_path, "w") as f:
+        json.dump(timeline, f)
+    found = sum(1 for e in timeline if e.get("scored_by"))
+    print(f"[pipeline] Schützen per Farbe: {found}/{len(timeline)} Tore, "
+          f"{sum(1 for e in timeline if e.get('assist_by'))} Vorlagen.")
+    return timeline
+
+
 def detect_hud_goals(base, app_path, players):
-    """1v1 HUD-native Tor-Erkennung (Option B): Frames ziehen, Skin erkennen,
+    """HUD-native Tor-Erkennung (Option B): Frames ziehen, Skin erkennen,
     build_hud_timeline -> App-Timeline nach app_path. Scroll-unabhaengig — jedes
     Tor wird ueber die Live-Anstosstafeln erfasst, nicht ueber die Events-Seite.
     Gibt (timeline, skin) zurueck oder ([], None) bei Fehlschlag (dann greift der
@@ -342,7 +402,8 @@ def detect_hud_goals(base, app_path, players):
 
     @param {string} base - Datei-Basisname (z.B. game_<recId>)
     @param {string} app_path - Ziel der App-Timeline (app_<base>.json)
-    @param {object[]} players - Aufstellung (1v1: je ein Spieler pro Seite)
+    @param {object[]} players - Aufstellung (1v1: Schütze = einziger Spieler
+        der Seite; sonst bleibt er offen, siehe attribute_scorers)
     @returns {[object[], string|null]} (Timeline, erkannter Skin)
     @example
     timeline, skin = detect_hud_goals("game_abc", "app_game_abc.json", players)
@@ -352,7 +413,7 @@ def detect_hud_goals(base, app_path, players):
         extract_frames(VIDEO, frames_dir)
         skin, info = detect_skin_from_dir(frames_dir)
         skin = skin or "bundesliga"
-        print(f"[pipeline] 1v1 HUD-Modus — Skin {skin} "
+        print(f"[pipeline] HUD-Modus — Skin {skin} "
               f"(Konfidenz {info.get('confidence') if info else '?'})")
         env = {**os.environ, "FRAMES_DIR": frames_dir, "FPS": str(FPS),
                "HUD_PROFILE": skin, "PLAYERS": json.dumps(players or []), "OUT": app_path}
@@ -404,7 +465,7 @@ def cleanup_run_artifacts(base, keep_reel=False):
     targets = [
         f"frames_{base}", f"stats_{base}", f"highlights_{base}",
         f"events_{base}.json", f"goals_{base}.json", f"app_{base}.json",
-        f"score_timeline_{base}.json",
+        f"score_timeline_{base}.json", f"scorers_{base}.json",
     ]
     if not keep_reel:
         targets.append(f"{base}_highlights.mp4")
@@ -687,10 +748,13 @@ def main():
     players = (data or {}).get("players") or []
     is_1v1 = (sum(1 for p in players if p.get("team") == "home") == 1
               and sum(1 for p in players if p.get("team") == "away") == 1)
+    if len(players) >= 3:   # wie needsControllerColors in der App
+        log_controller_colours(players)
 
-    # Torquelle nach Prioritaet: Taps (autoritativ) > 1v1 HUD-nativ (Option B,
-    # scroll-unabhaengig, jedes Tor ueber die Live-Anstosstafeln) > Events-Screen-
-    # Vision (2v2-Fallback) > klassische Ziffern-Erkennung. hud_profile wird
+    # Torquelle nach Prioritaet: Taps (autoritativ) > HUD-nativ (Option B,
+    # scroll-unabhaengig, jedes Tor ueber die Live-Anstosstafeln; 2v1/2v2 mit
+    # Schuetze/Vorlage per Controller-Farbe) > Events-Screen-Vision >
+    # klassische Ziffern-Erkennung. hud_profile wird
     # gesetzt, wenn der HUD-Modus lief -> make_highlights bekommt die schon
     # gezogenen Frames (REUSE_FRAMES) und den Skin (--hud) durchgereicht.
     app_path = f"app_{base}.json"
@@ -700,10 +764,13 @@ def main():
         with open(app_path, "w") as f:
             json.dump(enriched, f)
         print(f"[pipeline] App-Timeline (Taps): {len(tap_goals)} Tore -> {app_path}")
-    elif is_1v1:
+    elif players:
         timeline, hud_profile = detect_hud_goals(base, app_path, players)
+        if timeline and not is_1v1:
+            timeline = attribute_scorers(timeline, players, hud_profile, base, app_path)
         if timeline:
-            print(f"[pipeline] HUD-native Timeline (1v1, Option B): {len(timeline)} Tore -> {app_path}")
+            print(f"[pipeline] HUD-native Timeline ({'1v1' if is_1v1 else 'mehrere je Seite'}, "
+                  f"Option B): {len(timeline)} Tore -> {app_path}")
             finalize_if_pending(timeline, data, post, penalty_fields)
         elif post and post.get("goals"):
             timeline = build_app_timeline(post["goals"], players)
@@ -717,13 +784,13 @@ def main():
         timeline = build_app_timeline(post["goals"], players)
         with open(app_path, "w") as f:
             json.dump(timeline, f)   # unaufgefuellt -> Highlights/Anker-Modus
-        print(f"[pipeline] Vision-Timeline (Events-Screen, 2v2): {len(timeline)} Tore -> {app_path}")
+        print(f"[pipeline] Vision-Timeline (Events-Screen, ohne Aufstellung): {len(timeline)} Tore -> {app_path}")
         finalize_if_pending(timeline, data, post, penalty_fields)
     else:
         print("[pipeline] Keine Torliste (weder Taps, HUD noch Events-Screen) — "
               "klassische Ziffern-Erkennung.")
 
-    # 2) Reel erzeugen. Lief der 1v1-HUD-Modus, reichen wir die schon gezogenen
+    # 2) Reel erzeugen. Lief der HUD-Modus, reichen wir die schon gezogenen
     #    Frames (REUSE_FRAMES) und den erkannten Skin (--hud) durch — sonst
     #    extrahiert/erkennt make_highlights wie gehabt selbst.
     print(f"[pipeline] make_highlights für {VIDEO} ...")

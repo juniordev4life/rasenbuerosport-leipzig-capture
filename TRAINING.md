@@ -213,6 +213,15 @@ venv/bin/python src/detect_scorer.py eval videos/spiel.mov scorers.json labels.j
 venv/bin/python src/detect_scorer.py rescore antworten.json labels.json
 ```
 
+Statt `--owner` nimmt `eval` auch `--players aufstellung.json`: die Aufstellung
+aus `/recording/timeline` (Liste, `{"players": [...]}` oder die ganze Antwort)
+mit der Controller-Farbe, die die App auf dem Spielplakat abfragt. Die Seiten
+kommen dann aus der Aufstellung, und am Ende steht, welcher Person welches Tor
+zugeordnet würde (`src/controller_owners.py`). Ohne Farben bricht `eval` ab,
+bevor ein API-Aufruf bezahlt wird. `rescore` akzeptiert `--players` ebenfalls.
+`process_highlights.py` schreibt die Farben ab drei Personen ins Log
+(`[pipeline] Controller-Farben: ...`); auf die Timeline wirken sie noch nicht.
+
 Label-Format (`labels_example.json`, echte Labels in
 `fixtures/scorer_labels_*.json`): je Tor ein Eintrag, Zuordnung über den Stand.
 `assist_color` darf `none` oder `unknown` sein.
@@ -321,5 +330,6 @@ Baustelle), und ohne App-Timeline läuft die klassische Erkennung.
 | `build_templates*.py` | Ziffern-Templates aus `samples/` erzeugen + validieren (Abschnitt 4) |
 | `detect_skin.py` | Skin-Erkennung per HUD-Abgleich (Abschnitt 6) |
 | `detect_scorer.py` | Schützen-Eval gegen Labels (Abschnitt 7) |
+| `controller_owners.py` | Controller-Farbe → Person aus der Aufstellung (Abschnitt 7) |
 | `samples/` | Eingecheckte Tafel-Samples, Quelle der Templates |
 | `templates/<skin>/` | Erzeugte Ziffern-Glyphen + HUD-Referenzen |

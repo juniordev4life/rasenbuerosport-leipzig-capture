@@ -50,7 +50,12 @@ Schützenerkennung.
   Vorlage nur bei Mehrheit für eine Farbe, Frames ab
   `netTime` aus `goal_parser.py`). eval-Modus misst
   die Trefferquote gegen Wahrheits-Labels (`fixtures/scorer_labels_*.json`).
-  Läuft erst mit API-Anmeldung; Stand in `docs/GOALS_SPIKE.md` Abschnitt 5.
+  `--players` (Aufstellung aus `/recording/timeline`) ersetzt `--owner` und
+  ordnet Tore über `controller_owners.py` Personen zu (Farbe aus der App-Lobby).
+  Stand in `docs/GOALS_SPIKE.md` Abschnitt 5. Seit 2026-12-16 in der Pipeline:
+  `scorer_attribution.py` trägt bei 2v1/2v2 ohne Taps Schütze und Vorlage als
+  Spieler-ID in die Tafel-Timeline ein (nur Skin cross_nation, ~0,09 $ je Tor,
+  `SCORER_VISION=0` schaltet ab).
 
 ## Pipeline starten (Beispiel)
 ```bash
@@ -115,7 +120,8 @@ LOCAL_COMMAND_FILE=command.json venv/bin/python src/office_agent.py
    Torliste aus dem Events-Tab per Claude Vision (-> Anker-Modus + POST
    /recording/finalize bei pending-Spielen: Ergebnis + nachgelagerte ELO).
    1v1: Seite == einziger Spieler der Seite (Username); 2v2: In-Game-Name
-   bleibt im Banner (Marker-Farben-Zuordnung = detect_scorer, Stufe 2).
+   bleibt im Banner. Der Events-Tab ist seit 2026-12-16 nur noch Fallback,
+   siehe unten (Tafel-Modus für jede Aufstellung).
    VORAUSSETZUNG auf dem Pipeline-Host: ANTHROPIC_API_KEY im Agent-Env.
    OFFEN: erster Live-Lauf des Vision-Calls (alles andere an echtem Material
    beider Spiele validiert). Verlängerung >90' am 2026-12-16 an fc27_2 geprüft
@@ -141,6 +147,17 @@ LOCAL_COMMAND_FILE=command.json venv/bin/python src/office_agent.py
    Minuten mit psm 8 und 7 gegengelesen (11' wurde als 1' gelesen, 21'/61'/
    71' gar nicht). Premier-Minuten: 14/17, keine falsch (gleiche Minute 120' für 8:8 und 8:9 erlaubt, braucht API fix/timeline-same-minute). OFFEN:
    build_anchor_timeline (Highlights-Anker) verlangt ebenfalls eine 0:0-Tafel.
+   2v1/2v2 seit 2026-12-16 ebenfalls im Tafel-Modus (vorher nur 1v1, 2v2 las
+   den unvollständigen Events-Tab). Für Seiten mit mehreren Menschen schreibt
+   build_hud_timeline zusätzlich goalMoment (letzter HUD-Frame vor der Tafel);
+   scorer_attribution.py bestimmt daraus und aus dem Spielstand-Bug den
+   Torzeitpunkt, ruft detect_scorer (3 Stimmen) und schreibt scored_by /
+   assist_by als Spieler-ID (Farbe -> Person aus der App-Lobby). Trockenlauf
+   ohne API an 8f4eec34 und 73cc5e91: alle 12 Tore, Torzeitpunkte identisch
+   mit dem Eval (10x Bug, 2x Tafel-Ersatz), das dort 12/12 Schützen und 8/12
+   Vorlagen traf. OFFEN: erster bezahlter Lauf durch die Pipeline; Skins
+   bundesliga/premier haben keine vermessene Bug-Position, dort bleibt der
+   Schütze offen (goalMoment liegt bei gezeigtem Jubel ~10 s hinter dem Tor).
 5. ERLEDIGT (MVP, Vision-only): Highlights verdrahtet. Nach dem Stop startet der
    Agent `process_highlights.py` (eigener Prozess): `make_highlights` → Reel →
    `gsutil cp -a public-read` nach `gs://$GCS_BUCKET/$HIGHLIGHTS_PREFIX/<gameId>.mp4`

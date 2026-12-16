@@ -19,9 +19,10 @@ Stand 2026-12-16 an sechs Aufnahmen (fc27_1, fc27_2, 8f4eec34, 73cc5e91,
 a113920f, 19313e64): 44/44 Tore mit richtiger Seite und richtigem Stand, keine
 Phantomtore. Minuten: cross_nation 27/27 gelesen, alle ueberpruefbaren richtig;
 premier 14/17 (keine falsche, 3 OCR-Luecken).
-Der Schuetze ist bei 1v1 der EINZIGE Spieler der Seite (aus PLAYERS); bei
-mehreren bleibt er offen (dann ist Option B nicht zustaendig — 2v2 nutzt weiter
-die Events-Seite).
+Der Schuetze ist bei 1v1 der EINZIGE Spieler der Seite (aus PLAYERS). Bei
+mehreren bleibt er hier offen; fuer diese Tore steht goalMoment (letzter
+HUD-Frame vor Jubel/Wiederholung) im Eintrag, und process_highlights ordnet den
+Schuetzen danach per Controller-Farbe zu (scorer_attribution.py).
 
 Ausgabe: App-Timeline (wie build_app_timeline/Taps), die process_highlights
 sowohl ans Finalize gibt als auch als app_<base>.json fuer den Anker-Modus
@@ -73,6 +74,10 @@ if PROFILE_NAME not in BOARD_CALIB:
 PROFILE = HUD_PROFILES[PROFILE_NAME]
 SCORE = PROFILE["score"]
 CALIB = BOARD_CALIB[PROFILE_NAME]
+# HUD-Praesenz (Uhr/Score-Bug oben links) wie in build_score_timeline: liefert
+# goalMoment, den Ersatz-Torzeitpunkt fuer die 2v2-Schuetzenerkennung.
+HUD = PROFILE.get("hud")
+_hud_ref = cv2.imread(HUD["ref"], 0) if HUD else None
 
 
 def _norm_glyph(im):
@@ -140,6 +145,33 @@ def score_region_gray(img, side):
     """Graustufen-Crop der Stand-Region einer Seite ('home'/'away')."""
     x, y, w, h = SCORE[f"{side}_region"]
     return cv2.cvtColor(img[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
+
+
+def hud_present(img):
+    """True, wenn das Live-HUD sichtbar ist (waehrend Jubel/Wiederholung ist es
+    weg). None ohne HUD-Konfig im Profil oder ohne Bild."""
+    if HUD is None or _hud_ref is None or img is None:
+        return None
+    x, y, w, h = HUD["region"]
+    crop = cv2.cvtColor(img[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
+    return bool(cv2.matchTemplate(crop, _hud_ref, cv2.TM_CCOEFF_NORMED)[0][0] >= HUD["threshold"])
+
+
+def goal_moment(board_i, floor_i):
+    """Video-Sekunde des letzten Frames mit Live-HUD vor der Luecke, die zur
+    Tafel fuehrt (wie build_score_timeline.goal_moment_second, aber nur rueck-
+    waerts ab der Tafel gelesen statt fuer alle Frames). floor_i = Ende der
+    vorigen Tafel, darueber hinaus wird nicht gesucht. None ohne HUD-Konfig
+    oder ohne zwei HUD-Frames hintereinander im Fenster."""
+    if HUD is None:
+        return None
+    prev = None
+    for k in range(board_i - 1, max(floor_i, 0), -1):
+        hud = hud_present(cv2.imread(os.path.join(FRAMES_DIR, frames[k])))
+        if hud and prev:
+            return round((k + 1) / FPS, 1)
+        prev = hud
+    return None
 
 
 def board_presence(img, anchor):
@@ -285,11 +317,15 @@ def block_score(b):
     return max(set(reads), key=reads.count) if reads else None
 
 
-def goal_entry(team, h, a, minute, b, diff):
+def goal_entry(team, h, a, minute, b, diff, floor_i=None):
     pid, name = lone_player(team)
     entry = {"home": h, "away": a, "team": team, "minute": minute,
              "period": "regular", "stoppage": 0, "event_type": "goal",
              "videoSecond": b["videoSecond"], "diff": diff}
+    # Nur 2v2/2v1 braucht den Torzeitpunkt (Schuetze per Vision, siehe
+    # scorer_attribution.py); bei 1v1 steht der Schuetze schon fest.
+    if not pid and floor_i is not None:
+        entry["goalMoment"] = goal_moment(b["i"], floor_i)
     if pid:
         entry["scored_by"] = pid
     if name:
@@ -306,14 +342,17 @@ first = boards[start]
 if start_score[0] + start_score[1] == 1:
     team = "home" if start_score[0] else "away"
     h, a = start_score
-    timeline.append(goal_entry(team, h, a, block_minute(first), first, None))
+    timeline.append(goal_entry(team, h, a, block_minute(first), first, None,
+                               max(0, first["i"] - int(60 * FPS))))
 else:
     for team, count in (("home", start_score[0]), ("away", start_score[1])):
         for _ in range(count):
             h, a = (h + 1, a) if team == "home" else (h, a + 1)
             timeline.append(goal_entry(team, h, a, None, first, None))
 
+prev_j = first["j"]
 for b in boards[start + 1:]:
+    floor_i, prev_j = prev_j, b["j"]
     img = cv2.imread(os.path.join(FRAMES_DIR, frames[b["mid"]]))
     home_reg = score_region_gray(img, "home")
     away_reg = score_region_gray(img, "away")
@@ -340,7 +379,8 @@ for b in boards[start + 1:]:
         h += 1
     else:
         a += 1
-    timeline.append(goal_entry(team, h, a, block_minute(b), b, {"home": round(hd, 1), "away": round(ad, 1)}))
+    timeline.append(goal_entry(team, h, a, block_minute(b), b,
+                               {"home": round(hd, 1), "away": round(ad, 1)}, floor_i))
 
 # Minuten plausibilisieren: aufsteigend, Ausreisser auf None. Schuetzt das
 # Finalize (validateScoreTimeline lehnt Rueckspruenge ab) und wirft OCR-Faulleser

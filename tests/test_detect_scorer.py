@@ -110,6 +110,72 @@ class Helpers(unittest.TestCase):
         self.assertEqual(ds._owner("yellow=home,cyan=away"), {"yellow": "home", "cyan": "away"})
 
 
+LINEUP = [
+    {"player_id": "a", "team": "home", "username": "Jay", "controller_color": "yellow"},
+    {"player_id": "b", "team": "home", "username": "Tobi", "controller_color": "purple"},
+    {"player_id": "c", "team": "away", "username": "Lena", "controller_color": "pink"},
+    {"player_id": "d", "team": "away", "username": "Mo"},
+]
+
+
+def _vote(scorer, assist="none", auto=True, assist_auto=True):
+    return {"scorer_color": scorer, "assist_color": assist, "auto": auto,
+            "assist_auto": assist_auto, "confidence": 0.6, "reason": ""}
+
+
+class LoadPlayers(unittest.TestCase):
+    def _write(self, data):
+        import json
+        import tempfile
+        f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump(data, f)
+        f.close()
+        self.addCleanup(os.remove, f.name)
+        return f.name
+
+    def test_plain_list(self):
+        self.assertEqual(ds.load_players(self._write(LINEUP)), LINEUP)
+
+    def test_players_object(self):
+        self.assertEqual(ds.load_players(self._write({"players": LINEUP})), LINEUP)
+
+    def test_api_envelope(self):
+        self.assertEqual(ds.load_players(self._write({"data": {"players": LINEUP}})), LINEUP)
+
+    def test_no_players_is_empty(self):
+        self.assertEqual(ds.load_players(self._write({"data": {}})), [])
+
+
+class PersonSummary(unittest.TestCase):
+    def test_counts_goals_per_person_and_open_goals(self):
+        lines = []
+        results = [
+            {"score": "1:0", "side": "home", "result": _vote("yellow", "purple")},
+            {"score": "2:0", "side": "home", "result": _vote("purple")},
+            {"score": "2:1", "side": "away", "result": _vote("pink", auto=False)},
+            {"score": "3:1", "side": "home", "result": _vote("yellow")},
+        ]
+        tally = ds.person_summary(results, LINEUP, out=lines.append)
+        self.assertEqual(tally, {"Jay": 2, "Tobi": 1})
+        text = "\n".join(lines)
+        self.assertIn("1:0 |  yellow -> Jay, Vorlage Tobi", text)
+        self.assertIn("2:1 |    pink -> offen", text)
+        self.assertIn("offen: 1", text)
+        self.assertIn("ohne Farbe in der Lobby: Mo", text)
+
+    def test_old_answer_files_without_side_still_attribute(self):
+        tally = ds.person_summary([{"score": "0:1", "result": _vote("pink")}], LINEUP,
+                                  out=lambda _l: None)
+        self.assertEqual(tally, {"Lena": 1})
+
+
+class EvaluateWithoutColours(unittest.TestCase):
+    def test_stops_before_any_vision_call(self):
+        lineup = [{"player_id": "a", "team": "home"}, {"player_id": "b", "team": "away"}]
+        with self.assertRaises(SystemExit):
+            ds.evaluate("video.mov", "goals.json", "labels.json", None, players=lineup)
+
+
 if __name__ == "__main__":
     unittest.main()
 
