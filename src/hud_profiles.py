@@ -84,6 +84,11 @@ HUD_PROFILES = {
             # Template-Abgleich statt OCR: die Heim-Ziffer ist hell auf hellem
             # Chevron (niedriger Kontrast) -> OCR verliest sie. Graustufen-
             # Korrelation gegen Referenz-Ziffern ist robust. Siehe build_templates.py.
+            # Templates 0-9 aus echten Tafeln (samples/premier_boards/, Stand
+            # 2026-12-16: game_19313e64 bis 8:9). Heim- und Gast-Ziffer sind
+            # dieselbe Bitmap, Gast 148 px rechts. Schwelle bleibt 0.5: die
+            # alte Arsenal-Tafel (Heim hell auf hellem Chevron) trifft nur 0.70;
+            # 0 Fehllesungen auf 198 Tafel- und 1196 Live-Frames.
             "mode": "template",
             "home_region": (864, 831, 45, 88),
             "away_region": (1008, 822, 62, 92),

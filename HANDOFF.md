@@ -118,7 +118,20 @@ LOCAL_COMMAND_FILE=command.json venv/bin/python src/office_agent.py
    bleibt im Banner (Marker-Farben-Zuordnung = detect_scorer, Stufe 2).
    VORAUSSETZUNG auf dem Pipeline-Host: ANTHROPIC_API_KEY im Agent-Env.
    OFFEN: erster Live-Lauf des Vision-Calls (alles andere an echtem Material
-   beider Spiele validiert); Events-Extraktion bei Verlängerung >90' prüfen.
+   beider Spiele validiert). Verlängerung >90' am 2026-12-16 an fc27_2 geprüft
+   (98', 105', 115' richtig).
+   BEFUND 2026-12-16 (vier App-Aufnahmen 8f4eec34, 73cc5e91, 19313e64,
+   a113920f): Der Endstand aus der Kopfzeile stimmte überall, die Torliste
+   nicht (3/7, 3/5, 4/17, 3/5). Ursache ist nicht das Modell: Die Aufnahme
+   endet, solange der Events-Tab noch auf der ersten Seite steht (~4 Einträge),
+   niemand scrollt. Was sichtbar war, war richtig. reconcile_to_final_score
+   füllt die fehlenden Tore ohne Minute auf; bei 1v1 ist der Schütze damit
+   trotzdem richtig. Für vollständige Minuten: vor dem Stoppen durch die
+   Events-Liste scrollen, oder die Minuten aus den Anstoß-Tafeln nehmen.
+   Premier-Tafel-Templates 2026-12-16 aus 19313e64 (8:9) neu gebaut, 0-9 auf
+   beiden Seiten (vorher Heim 0-4 / Gast 0-2, 8 wurde als 0 gelesen). Damit
+   liegen alle Anstoß-Tafeln dieses Spiels lesbar vor. cross_nation bleibt
+   bei 0-7, bis eine cross-Aufnahme 8 oder 9 zeigt.
 5. ERLEDIGT (MVP, Vision-only): Highlights verdrahtet. Nach dem Stop startet der
    Agent `process_highlights.py` (eigener Prozess): `make_highlights` → Reel →
    `gsutil cp -a public-read` nach `gs://$GCS_BUCKET/$HIGHLIGHTS_PREFIX/<gameId>.mp4`

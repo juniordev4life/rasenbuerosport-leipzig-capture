@@ -455,6 +455,8 @@ Bundesliga). `dash` bleibt nur als Fallback-Pfad für etwaige künftige Skins.
   `read_score` matcht sie in Graustufen, kontrast-normalisiert, `TM_CCOEFF_NORMED`,
   Schwelle 0.5). Score-Mode im Profil: `template`. Ergebnis: 6/6 Tore korrekt
   (score-only validiert). Live-Frames korrelieren <0.3 → keine Falsch-Positive.
+  Nachtrag 2026-12-16: Templates aus `samples/premier_boards/` neu gebaut (0-9,
+  Quelle game_19313e64 mit 8:9); die alten Arsenal-Templates lasen dort 8 als 0.
 - **Minute (OCR, Zeilen-Scan):** steht je nach NAMENSLAENGE an anderer
   X-Position und je nach Tor-Seite links (Heim) bzw. rechts (Gast). Loesung:
   die ganze Schuetzen-Zeile "NAME (...) MM'" breit scannen, OHNE Whitelist

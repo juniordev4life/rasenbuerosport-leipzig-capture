@@ -99,8 +99,8 @@ Aktuelle Ziffern-Abdeckung der Score-Templates:
 | Skin          | Heim-Ziffern | Gast-Ziffern |
 |---------------|--------------|--------------|
 | `bundesliga`  | 0–2          | 0–2          |
-| `cross_nation`| 0–3          | 0–3          |
-| `premier`     | 0–4          | 0–2          |
+| `cross_nation`| 0–7          | 0–7          |
+| `premier`     | 0–9          | 0–9          |
 
 Erreicht ein Stand eine Ziffer außerhalb dieser Abdeckung (bei Bundesliga also
 schon die 3), kann die Tafel nicht gelesen werden und das Tor fällt durch. So
@@ -148,10 +148,16 @@ ergänzt du eine Ziffer:
 4. Erkennung auf dem Video wiederholen (Abschnitt 3) und prüfen, ob das Tor jetzt
    auftaucht.
 
-Hinweis: `build_templates_bundesliga.py` und `build_templates_cross.py` lesen aus
-`samples/` (eingecheckt, reproduzierbar). `build_templates.py` (premier) liest
-noch aus einem alten `frames_premier-league-4-2/`-Ordner — beim Erweitern auf
-`samples/` umstellen, sonst fehlt die Quelle.
+Hinweis: Alle drei Builder lesen aus `samples/` (eingecheckt, reproduzierbar).
+`build_templates.py` (premier) arbeitet wie der cross-Builder: Tafel-Streifen
+x820..1100, y800..940 eines ruhenden Boards in `samples/premier_boards/`
+(Stand im Dateinamen), Heim- und Gast-Ziffer sind dieselbe Bitmap 148 px
+versetzt, fehlende Ziffern einer Seite werden aus der anderen geschnitten.
+Dateien mit Präfix `check_` werden nur validiert, nicht ins Template gemischt.
+Die Premier-Tafel trägt Teamfarben; kommt ein neues Team mit hellem Balken
+dazu und liest der Builder es nicht, eine Tafel davon als Sample ablegen.
+cross_nation hat weiterhin keine 8/9: Bisher erreicht keine cross-Aufnahme
+diesen Stand (das 8:9-Spiel 19313e64 ist Premier).
 
 ---
 
