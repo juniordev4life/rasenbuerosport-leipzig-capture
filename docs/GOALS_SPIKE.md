@@ -268,6 +268,38 @@ Zum Vergleich: regelbasiert (Abschnitt 3) 3/9 bzw. 5/12.
   lässt sich deshalb nicht senken: Die falschen Antworten aus Lauf 1 und 2
   lagen im selben Bereich (≤ 0,55). Die Konfidenz trennt richtig und falsch
   also nur oberhalb von 0,7.
+- **Abstimmung (2026-12-16):** Weil die
+  selbst angegebene Konfidenz kaum trennt und das Modell bei gleicher
+  Eingabe verschieden antwortet, fragt `detect_scorer.py` jedes Tor jetzt
+  dreimal (`SCORER_VOTES`). Die Mehrheit entscheidet, automatisch übernommen
+  wird nur einstimmig; die Vorlage zählt unter den Stimmen für den
+  Mehrheits-Schützen. Die zweite und dritte Stimme lesen die Bilder aus dem
+  Prompt-Cache (0,05× Eingabepreis bei Sonnet 5.5), die erste schreibt ihn
+  (1,25×). Geschätzt ~0,13 $ statt ~0,09 $ pro Tor. `--out` speichert alle
+  Antworten, `rescore` bewertet sie nach einer Label-Korrektur ohne neuen
+  Aufruf neu.
+- **Lauf 4 (Abstimmung, 3 Stimmen, beide Spiele):** Alle 12 Schützen
+  einstimmig und richtig, 36/36 Einzelantworten richtig. Automatisch
+  übernommen wären 12/12; mit Konfidenz ≥ 0,7 nur 2. Die selbst angegebene
+  Konfidenz lag fast immer bei 0,5–0,7, egal wie sicher die Antwort war.
+- **Vorlage in Lauf 4:** nach Mehrheit 9/12. Wenn die Mehrheit eine Farbe
+  nennt, stimmte sie immer (8/8, davon 4 einstimmig). Alle drei Fehler sind
+  „none“ oder „unknown“, wo laut App eine Farbe stimmt (8f 0:1, 8f 3:3,
+  73 1:1); zwei davon einstimmig „none“. Das echte „keine Vorlage“ (73 2:1)
+  wurde mit 2/3 erkannt. Das Modell übersieht Pässe, erfindet aber keine.
+  Eingebaute Regel (`assist_auto`): Die Vorlage wird übernommen, wenn der
+  Schütze übernommen wird und die Mehrheit seiner Stimmen eine Farbe nennt;
+  bei „none“/„unknown“ fragt die App nach. Mit `rescore` an diesen 12 Toren:
+  8 automatisch (8/8 richtig), 4 Nachfragen, darunter das richtige „none“
+  beim 73 2:1.
+- **Was Lauf 4 nicht zeigt:** Es gab keine falsche Schützen-Antwort, also
+  ist noch nicht belegt, dass Uneinigkeit Fehler zuverlässig abfängt. Bei
+  12 von 12 kann die wahre Fehlerquote noch bei bis zu ~25 % liegen (95 %).
+  Dafür braucht es mehr Spiele.
+- **Kosten Lauf 4:** ≈ 1,92 $ für 12 Tore (≈ 0,16 $ pro Tor; jede Antwort
+  hat ~2 000 Ausgabe-Tokens, mehr als geschätzt). Der Cache greift: je Tor
+  ~35 000 Tokens geschrieben, doppelt so viele gelesen. Eine Stimme blieb
+  hängen und lief nach dem Neuversuch durch.
 - **Labels sind fehleranfällig, aus den Frames wie aus der App.** Zwei
   meiner Schützen-Labels waren falsch (8f 3:2, 8f 1:2), und die App hatte
   beim 73 2:2 den Vorlagengeber als Schützen. Jedes Mal lag ein Modell

@@ -200,7 +200,11 @@ venv/bin/python src/goal_parser.py videos/spiel.mov --goals goals.json \
 venv/bin/python src/detect_scorer.py frames videos/spiel.mov scorers.json --dump frames/
 # 3) Messen (Anmeldung vorher im eigenen Terminal: ant auth login oder ANTHROPIC_API_KEY)
 venv/bin/python src/detect_scorer.py eval videos/spiel.mov scorers.json labels.json \
-  --owner yellow=home,purple=home,cyan=away,pink=away
+  --owner yellow=home,purple=home,cyan=away,pink=away --out antworten.json
+#    --out wird nach jedem Tor geschrieben; nach einem Abbruch denselben Befehl
+#    noch einmal starten, er macht beim nächsten Tor weiter.
+# 4) Nach einer Label-Korrektur neu bewerten, ohne neuen API-Aufruf
+venv/bin/python src/detect_scorer.py rescore antworten.json labels.json
 ```
 
 Label-Format (`labels_example.json`, echte Labels in
@@ -214,11 +218,18 @@ Label-Format (`labels_example.json`, echte Labels in
 ]
 ```
 
-Die Ausgabe zeigt die Gesamt-Trefferquote und, wichtiger, die Quote bei hoher
-Konfidenz (`SCORER_CONF`, Default 0.7). Das ist die Hybrid-Kennzahl: hohe
-Konfidenz automatisch übernehmen, den Rest dem App-Tap / Review überlassen.
-Modell über `SCORER_MODEL` (Default `claude-sonnet-5-5`), Denktiefe über
-`SCORER_EFFORT` (Default `high`).
+Jedes Tor wird mehrfach mit denselben Bildern gefragt (`SCORER_VOTES`,
+Default 3; 1 = ein Aufruf). Die Mehrheit entscheidet. Automatisch übernommen
+wird der Schütze nur, wenn alle Stimmen dieselbe Farbe nennen
+(`SCORER_AGREE`, Default: alle); der Rest geht an den App-Tap / Review. Die
+Vorlage wird übernommen, wenn zusätzlich die Mehrheit eine Farbe nennt; bei
+„none“ oder „unknown“ fragt die App nach (in der Tabelle mit * markiert). Die
+Ausgabe zeigt die Quote der Mehrheit, der Einzelantworten, der Vorlagen und,
+wichtiger, die Quote der automatisch übernommenen Tore. Zum Vergleich steht
+die alte Kennzahl Konfidenz ≥ `SCORER_CONF` (Default 0.7) dabei. Ab der
+zweiten Stimme kommen die Bilder aus dem Prompt-Cache; die Kostenzeile ist
+eine Schätzung zum Listenpreis. Modell über `SCORER_MODEL` (Default
+`claude-sonnet-5-5`), Denktiefe über `SCORER_EFFORT` (Default `high`).
 
 ---
 

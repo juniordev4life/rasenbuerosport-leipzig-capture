@@ -46,7 +46,9 @@ Schützenerkennung.
   Upload (public) → PATCH `video_status` (processing → ready + `highlight_url`,
   sonst failed). Vision-only MVP — Schütze-Banner ist Stufe 2 (Nächste Schritte 5).
 - `detect_scorer.py` — KI-Schützenerkennung für 2v2 (vier Marker-Farben,
-  Claude Sonnet 5.5, Schwelle 0,7, Frames ab `netTime` aus `goal_parser.py`). eval-Modus misst
+  Claude Sonnet 5.5, 3 Stimmen je Tor, Schütze nur einstimmig übernommen,
+  Vorlage nur bei Mehrheit für eine Farbe, Frames ab
+  `netTime` aus `goal_parser.py`). eval-Modus misst
   die Trefferquote gegen Wahrheits-Labels (`fixtures/scorer_labels_*.json`).
   Läuft erst mit API-Anmeldung; Stand in `docs/GOALS_SPIKE.md` Abschnitt 5.
 

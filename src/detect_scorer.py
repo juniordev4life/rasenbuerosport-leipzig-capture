@@ -12,17 +12,28 @@ Ablauf je Tor:
      Beschriftung am falschen Spieler). Die Marker sind im verkleinerten Bild nur ~8 px
      groß; mit der Beschriftung muss das Modell sie nicht selbst finden,
      sondern nur sehen, welcher markierte Spieler den Ball zuletzt spielt.
-  4. Ein Aufruf mit strukturierter Ausgabe (JSON-Schema mit festen Farben).
-     Hohe Konfidenz -> automatisch übernehmen, sonst Tap in der App.
+  4. VOTES Aufrufe mit denselben Bildern und strukturierter Ausgabe
+     (JSON-Schema mit festen Farben). Das Modell antwortet bei gleicher
+     Eingabe nicht immer gleich; die Mehrheit entscheidet. Nur wenn alle
+     Stimmen dieselbe Farbe nennen, wird der Schütze automatisch übernommen,
+     sonst Tap in der App. Die Vorlage wird übernommen, wenn zusätzlich die
+     Mehrheit eine Farbe nennt; bei 'none'/'unknown' fragt die App nach. Die selbst angegebene Konfidenz trennte an den 12
+     gelabelten Toren richtig und falsch nur schlecht (docs/GOALS_SPIKE.md).
+     Die Bilder liegen ab dem zweiten Aufruf im Prompt-Cache.
 
 Voraussetzung: `anthropic` und ANTHROPIC_API_KEY. Modell per SCORER_MODEL
 (Default claude-sonnet-5-5), Denktiefe per SCORER_EFFORT (Default high),
-Schwelle für die automatische Übernahme per SCORER_CONF (Default 0.7).
-Warum Sonnet und 0,7: docs/GOALS_SPIKE.md Abschnitt 5 (Messung an 12 Toren).
+Anzahl Stimmen per SCORER_VOTES (Default 3, 1 = ein Aufruf wie früher),
+nötige gleiche Stimmen für die Übernahme per SCORER_AGREE (Default: alle).
+SCORER_CONF (Default 0.7) wird im Eval zum Vergleich mit ausgewiesen.
+Warum Sonnet: docs/GOALS_SPIKE.md Abschnitt 5 (Messung an 12 Toren).
 
 Eval gegen von Hand geprüfte Tore:
     venv/bin/python src/detect_scorer.py eval <video> <scorers.json> <labels.json> \\
-        --owner yellow=home,purple=home,cyan=away,pink=away
+        --owner yellow=home,purple=home,cyan=away,pink=away [--out antworten.json]
+
+--out speichert alle Einzelantworten; `rescore` bewertet sie später gegen
+geänderte Labels neu, ohne neuen API-Aufruf.
 
 scorers.json = Ausgabe von goal_parser.py --out. labels.json: Liste je Tor
 {"score": "2:1", "scorer_color": "purple", "assist_color": "yellow"}
@@ -35,6 +46,10 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -47,6 +62,12 @@ EFFORT = os.environ.get("SCORER_EFFORT", "high")
 # Ab hier automatisch übernehmen. 0,7 ist an den 12 gelabelten Toren abgelesen
 # (alle Antworten >= 0,7 richtig, alle falschen <= 0,6); an neuen Spielen prüfen.
 CONF_THRESHOLD = float(os.environ.get("SCORER_CONF", "0.7"))
+VOTES = int(os.environ.get("SCORER_VOTES", "3"))
+AGREE = int(os.environ.get("SCORER_AGREE", "0"))  # 0 = alle Stimmen gleich
+
+# USD pro Million Tokens: Eingabe, Ausgabe, Cache schreiben (5 min), Cache lesen.
+PRICES = {"claude-sonnet-5-5": (2.0, 10.0, 2.5, 0.10),
+          "claude-opus-5-5": (4.0, 20.0, 5.0, 0.20)}
 
 COLOURS = ("yellow", "purple", "cyan", "pink")
 LABEL_BGR = {"yellow": (0, 230, 255), "purple": (230, 90, 170),
@@ -65,6 +86,30 @@ JPEG_QUALITY = 88
 W, H = 1920, 1080
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Gestreamt, damit eine hängende Verbindung nach READ_TIMEOUT s ohne Daten
+# abbricht und das SDK neu versucht (ohne Stream wartet es bis zu 10 min).
+READ_TIMEOUT = float(os.environ.get("SCORER_READ_TIMEOUT", "120"))
+MAX_RETRIES = 3
+# Bricht ein Stream mittendrin ab (Timeout, Verbindung, Überlastung), versucht
+# das SDK es nicht neu; das macht call_with_retry: so viele Versuche insgesamt,
+# mit diesen Wartezeiten dazwischen.
+STREAM_ATTEMPTS = 3
+RETRY_WAITS = (5, 20)
+
+_client = None
+_client_lock = threading.Lock()
+
+
+def client():
+    """Ein gemeinsamer API-Client für alle Aufrufe (eine Verbindungs-Pool)."""
+    global _client
+    import anthropic  # lazy: Modul bleibt ohne Paket/Key importierbar
+    with _client_lock:
+        if _client is None:
+            _client = anthropic.Anthropic(
+                timeout=anthropic.Timeout(600.0, read=READ_TIMEOUT, write=60.0, connect=10.0),
+                max_retries=MAX_RETRIES)
+        return _client
 
 PROMPT = """These {n} frames come from an EA Sports FC match played 2 vs 2: two humans \
 control the {team_name} team, two humans the other team. Each human's controlled \
@@ -206,25 +251,34 @@ def goal_frames(video, goal, label=True, out_dir=None):
     return times, jpegs
 
 
-def detect_scorer(jpegs, times, team_colours, side, color_map=None, model=MODEL, effort=EFFORT):
-    """Ein Vision-Aufruf -> {scorer_color, assist_color, confidence, shot_frame,
-    reason, scorer, assist, stop_reason}. color_map (optional) Farbe -> Name."""
-    import anthropic  # lazy: Modul bleibt ohne Paket/Key importierbar
-
+def build_content(jpegs, prompt, cache=False):
+    """Bilder + Prompt als Content-Blöcke. cache=True setzt den Cache-Punkt
+    auf den letzten Block, damit weitere Stimmen die Bilder aus dem Cache lesen."""
     content = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                             "data": base64.standard_b64encode(j).decode()}}
                for j in jpegs]
-    content.append({"type": "text", "text": build_prompt(times, team_colours, side)})
+    content.append({"type": "text", "text": prompt})
+    if cache:
+        content[-1]["cache_control"] = {"type": "ephemeral"}
+    return content
+
+
+def detect_scorer(jpegs, times, team_colours, side, color_map=None, model=MODEL, effort=EFFORT,
+                  cache=False):
+    """Ein Vision-Aufruf -> {scorer_color, assist_color, confidence, shot_frame,
+    reason, scorer, assist, stop_reason}. color_map (optional) Farbe -> Name."""
+    content = build_content(jpegs, build_prompt(times, team_colours, side), cache)
 
     # Ohne thinking-Parameter denken Sonnet 5.5 und Opus 5.5 adaptiv; die Tiefe
     # steuert effort. Fallbacks: bei einer Ablehnung springt serverseitig das
     # Standard-Ersatzmodell ein (für Sonnet 5.5 die empfohlene Form).
-    resp = anthropic.Anthropic().beta.messages.create(
-        model=model, max_tokens=16000,
-        betas=[FALLBACK_BETA], fallbacks="default",
-        output_config={"effort": effort,
-                       "format": {"type": "json_schema", "schema": output_schema(team_colours)}},
-        messages=[{"role": "user", "content": content}])
+    with client().beta.messages.stream(
+            model=model, max_tokens=16000,
+            betas=[FALLBACK_BETA], fallbacks="default",
+            output_config={"effort": effort,
+                           "format": {"type": "json_schema", "schema": output_schema(team_colours)}},
+            messages=[{"role": "user", "content": content}]) as stream:
+        resp = stream.get_final_message()
 
     if resp.stop_reason == "refusal":
         data = {}
@@ -238,11 +292,105 @@ def detect_scorer(jpegs, times, team_colours, side, color_map=None, model=MODEL,
     out = parse_result(data, team_colours)
     out["stop_reason"] = resp.stop_reason
     out["model"] = resp.model
-    out["usage"] = {"input": resp.usage.input_tokens, "output": resp.usage.output_tokens}
+    u = resp.usage
+    out["usage"] = {"input": u.input_tokens, "output": u.output_tokens,
+                    "cache_write": getattr(u, "cache_creation_input_tokens", 0) or 0,
+                    "cache_read": getattr(u, "cache_read_input_tokens", 0) or 0}
     if color_map:
         out["scorer"] = color_map.get(out["scorer_color"])
         out["assist"] = color_map.get(out["assist_color"])
     return out
+
+
+def _majority(values):
+    """(Mehrheitswert, Stimmen). Gleichstand an der Spitze -> 'unknown'."""
+    top = Counter(values).most_common()
+    if len(top) > 1 and top[0][1] == top[1][1]:
+        return "unknown", top[0][1]
+    return top[0]
+
+
+def vote(preds, agree=AGREE):
+    """Mehrheit über mehrere Antworten zum selben Tor.
+
+    auto=True nur, wenn mindestens `agree` Stimmen (0 = alle) dieselbe Farbe
+    als Schützen nennen und die Farbe nicht 'unknown' ist. Die Vorlage zählt
+    nur unter den Stimmen, die den Mehrheits-Schützen nennen.
+
+    assist_auto=True, wenn der Schütze übernommen wird und die Mehrheit dieser
+    Stimmen eine Farbe als Vorlage nennt. 'none' und 'unknown' gehen an die
+    App-Nachfrage: An den 12 gelabelten Toren stimmte jede Mehrheits-Farbe,
+    aber jedes falsche Ergebnis war ein übersehener Pass ('none'/'unknown').
+    """
+    n = len(preds)
+    need = agree or n
+    scorer, s_votes = _majority([p["scorer_color"] for p in preds])
+    backing = [p for p in preds if p["scorer_color"] == scorer] or preds
+    assist, a_votes = _majority([p["assist_color"] for p in backing])
+    first = backing[0]
+    auto = scorer != "unknown" and s_votes >= need
+    return {"scorer_color": scorer, "assist_color": assist,
+            "scorer_votes": s_votes, "assist_votes": a_votes, "votes": n,
+            "auto": auto,
+            "assist_auto": (auto and assist not in ("none", "unknown")
+                            and 2 * a_votes > len(backing)),
+            "confidence": round(sum(p["confidence"] for p in backing) / len(backing), 3),
+            "shot_frame": first["shot_frame"], "reason": first["reason"],
+            "answers": [{k: p[k] for k in ("scorer_color", "assist_color", "confidence")}
+                        for p in preds]}
+
+
+def call_with_retry(fn, attempts=STREAM_ATTEMPTS, waits=RETRY_WAITS, label="", sleep=time.sleep):
+    """fn() bei vorübergehenden API-Fehlern erneut aufrufen; der letzte Fehler
+    wird weitergereicht. Andere Fehler (z. B. ungültige Anfrage) sofort."""
+    import anthropic
+    transient = (anthropic.APIConnectionError, anthropic.RateLimitError,
+                 anthropic.InternalServerError)
+    for i in range(attempts):
+        try:
+            return fn()
+        except transient as e:
+            if i == attempts - 1:
+                raise
+            wait = waits[min(i, len(waits) - 1)]
+            print(f"    {label}: {type(e).__name__}, neuer Versuch in {wait} s "
+                  f"({i + 2}/{attempts})", file=sys.stderr, flush=True)
+            sleep(wait)
+
+
+def detect_scorer_votes(jpegs, times, team_colours, side, votes=VOTES, agree=AGREE, **kw):
+    """`votes` Aufrufe mit denselben Bildern, dann vote(). Der erste Aufruf
+    schreibt den Cache, die übrigen laufen danach parallel und lesen ihn."""
+    cache = votes > 1
+
+    def one(i):
+        t0 = time.time()
+        p = call_with_retry(lambda: detect_scorer(jpegs, times, team_colours, side,
+                                                  cache=cache, **kw),
+                            label=f"Stimme {i + 1}/{votes}")
+        print(f"    Stimme {i + 1}/{votes}: {p['scorer_color']} ({time.time() - t0:.0f} s)",
+              file=sys.stderr, flush=True)
+        return p
+
+    first = one(0)
+    rest = []
+    if votes > 1:
+        with ThreadPoolExecutor(max_workers=votes - 1) as pool:
+            rest = list(pool.map(one, range(1, votes)))
+    preds = [first] + rest
+    out = vote(preds, agree)
+    out["usage"] = {k: sum(p["usage"][k] for p in preds) for k in first["usage"]}
+    out["model"] = first["model"]
+    return out
+
+
+def cost_usd(usage, model=MODEL):
+    """Listenpreis-Schätzung aus der Token-Summe; None für unbekannte Modelle."""
+    if model not in PRICES:
+        return None
+    p_in, p_out, p_w, p_r = PRICES[model]
+    return (usage["input"] * p_in + usage["output"] * p_out
+            + usage.get("cache_write", 0) * p_w + usage.get("cache_read", 0) * p_r) / 1e6
 
 
 def _key(score):
@@ -254,47 +402,138 @@ def _owner(arg):
     return dict(kv.split("=") for kv in arg.split(","))
 
 
-def evaluate(video, goals_json, labels_json, owner, label=True, dump_dir=None,
-             conf_threshold=CONF_THRESHOLD):
-    """detect_scorer über alle Tore, Vergleich mit den Labels."""
-    goals = [g for g in json.load(open(goals_json)) if g.get("type", "goal") == "goal"]
-    labels = {_key(l["score"]): l for l in json.load(open(labels_json))}
-    total = correct = hi = hi_correct = 0
-    a_total = a_correct = 0  # Vorlage, nur wo das Label sie kennt
-    tokens_in = tokens_out = 0
-    print(f"{'Stand':>6} | {'wahr':>7} | {'erkannt':>7} | {'Konf':>4} | Vorlage | ok? | Grund")
-    for g in goals:
-        lab = labels.get(_key(g.get("score")))
+def revote(pred, agree=AGREE):
+    """Abstimmung aus den gespeicherten Einzelantworten neu rechnen, damit
+    rescore auch geänderte Regeln anwendet. Ohne Einzelantworten unverändert."""
+    answers = pred.get("answers")
+    if not answers:
+        return pred
+    v = vote([{**a, "shot_frame": pred.get("shot_frame", -1), "reason": pred.get("reason", "")}
+              for a in answers], agree)
+    return {**pred, **{k: v[k] for k in ("scorer_color", "assist_color", "scorer_votes",
+                                         "assist_votes", "votes", "auto", "assist_auto",
+                                         "confidence")}}
+
+
+def score_results(results, labels, conf_threshold=CONF_THRESHOLD, out=print, meta=None):
+    """Gespeicherte Ergebnisse gegen Labels bewerten und ausgeben.
+
+    results: Liste je Tor {"score", "result"} mit result aus detect_scorer_votes.
+    meta: {"model", "effort", "votes"} des Laufs, für Token- und Kostenzeile."""
+    meta = meta or {"model": MODEL, "effort": EFFORT, "votes": VOTES}
+    labels = {_key(l["score"]): l for l in labels}
+    t = Counter()
+    usage = Counter()
+    out(f"{'Stand':>6} | {'wahr':>7} | {'erkannt':>7} | Stimmen | {'Konf':>4} | "
+        f"{'Vorlage':>8} | ok? | Grund   (* = Vorlage automatisch)")
+    for r in results:
+        lab = labels.get(_key(r["score"]))
+        pred = revote(r["result"])
+        usage.update(pred.get("usage", {}))
         if not lab:
-            print(f"{g.get('score'):>6} | (kein Label)")
+            out(f"{r['score']:>6} | (kein Label)")
             continue
-        team = {c for c, s in owner.items() if s == g["scoredBy"]}
-        times, jpegs = goal_frames(video, g, label, dump_dir)
-        pred = detect_scorer(jpegs, times, team, g["scoredBy"])
-        tokens_in += pred["usage"]["input"]
-        tokens_out += pred["usage"]["output"]
         truth = lab["scorer_color"]
         ok = pred["scorer_color"] == truth
+        t["total"] += 1
+        t["correct"] += ok
+        answers = pred.get("answers") or [pred]
+        t["single"] += len(answers)
+        t["single_ok"] += sum(a["scorer_color"] == truth for a in answers)
         if lab.get("assist_color", "unknown") != "unknown":
-            a_total += 1
-            a_correct += pred["assist_color"] == lab["assist_color"]
-        total += 1
-        correct += ok
+            a_ok = pred["assist_color"] == lab["assist_color"]
+            t["a_total"] += 1
+            t["a_correct"] += a_ok
+            if pred.get("assist_auto"):
+                t["a_auto"] += 1
+                t["a_auto_ok"] += a_ok
+        if pred.get("auto", pred["confidence"] >= conf_threshold):
+            t["auto"] += 1
+            t["auto_ok"] += ok
         if pred["confidence"] >= conf_threshold:
-            hi += 1
-            hi_correct += ok
-        print(f"{g['score']:>6} | {truth:>7} | {pred['scorer_color']:>7} | {pred['confidence']:4.2f} | "
-              f"{pred['assist_color']:>7} | {'OK' if ok else 'X ':>3} | {pred['reason'][:90]}")
-    if not total:
-        print("Keine Tore mit Label.")
-        return
-    print(f"\nGesamt: {correct}/{total} richtig ({100 * correct / total:.0f} %)")
-    if a_total:
-        print(f"Vorlage: {a_correct}/{a_total} richtig (nur Tore mit bekannter Vorlage)")
-    if hi:
-        print(f"Konfidenz >= {conf_threshold}: {hi_correct}/{hi} richtig, "
-              f"{total - hi} gingen an Tap/Review")
-    print(f"Tokens: {tokens_in} ein / {tokens_out} aus ({MODEL}, effort {EFFORT})")
+            t["hi"] += 1
+            t["hi_ok"] += ok
+        votes = f"{pred.get('scorer_votes', 1)}/{pred.get('votes', 1)}"
+        out(f"{r['score']:>6} | {truth:>7} | {pred['scorer_color']:>7} | {votes:>7} | "
+            f"{pred['confidence']:4.2f} | {pred['assist_color'] + ('*' if pred.get('assist_auto') else ''):>8} | "
+            f"{'OK' if ok else 'X ':>3} | "
+            f"{pred['reason'][:80]}")
+    if not t["total"]:
+        out("Keine Tore mit Label.")
+        return t
+    out(f"\nSchütze (Mehrheit): {t['correct']}/{t['total']} richtig "
+        f"({100 * t['correct'] / t['total']:.0f} %)")
+    if t["single"] > t["total"]:
+        out(f"Einzelantworten: {t['single_ok']}/{t['single']} richtig")
+    if t["a_total"]:
+        out(f"Vorlage (Mehrheit): {t['a_correct']}/{t['a_total']} richtig "
+            "(nur Tore mit bekannter Vorlage)")
+    out(f"Automatisch übernommen (einstimmig): {t['auto_ok']}/{t['auto']} richtig, "
+        f"{t['total'] - t['auto']} gingen an Tap/Review")
+    if t["a_total"]:
+        out(f"Vorlage automatisch (Mehrheit nennt eine Farbe): {t['a_auto_ok']}/{t['a_auto']} "
+            f"richtig, {t['a_total'] - t['a_auto']} gingen an die Nachfrage")
+    out(f"Zum Vergleich Konfidenz >= {conf_threshold}: {t['hi_ok']}/{t['hi']} richtig")
+    if usage:
+        cost = cost_usd(usage, meta["model"])
+        out(f"Tokens: {usage['input']} ein, {usage['cache_write']} Cache geschrieben, "
+            f"{usage['cache_read']} Cache gelesen, {usage['output']} aus "
+            f"({meta['model']}, effort {meta['effort']}, {meta['votes']} Stimmen)"
+            + (f" ≈ {cost:.2f} $ Listenpreis" if cost is not None else ""))
+    return t
+
+
+def load_saved(path, meta):
+    """Schon bewertete Tore aus einer früheren --out-Datei mit gleichem Modell,
+    effort und Stimmenzahl (Stand -> Eintrag). Sonst leer."""
+    if not path or not os.path.exists(path):
+        return {}
+    data = json.load(open(path))
+    if any(data.get(k) != v for k, v in meta.items()):
+        print(f"  {path}: anderer Lauf ({data.get('model')}, {data.get('votes')} Stimmen), "
+              "wird überschrieben", file=sys.stderr)
+        return {}
+    return {_key(r["score"]): r for r in data.get("goals", [])}
+
+
+def save_results(path, meta, results):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({**meta, "goals": results}, f, indent=1)
+    os.replace(tmp, path)
+
+
+def evaluate(video, goals_json, labels_json, owner, label=True, dump_dir=None,
+             conf_threshold=CONF_THRESHOLD, out_json=None, votes=VOTES):
+    """detect_scorer_votes über alle Tore mit Label, dann score_results."""
+    goals = [g for g in json.load(open(goals_json)) if g.get("type", "goal") == "goal"]
+    labels = json.load(open(labels_json))
+    keys = {_key(l["score"]) for l in labels}
+    meta = {"model": MODEL, "effort": EFFORT, "votes": votes}
+    saved = load_saved(out_json, meta)
+    results = []
+    for g in goals:
+        if _key(g.get("score")) not in keys:
+            results.append({"score": g.get("score"), "result": None})
+            continue
+        if _key(g["score"]) in saved:
+            results.append(saved[_key(g["score"])])
+            print(f"  {g['score']}: aus {out_json} übernommen", file=sys.stderr)
+            continue
+        print(f"  {g['score']} …", file=sys.stderr, flush=True)
+        team = {c for c, s in owner.items() if s == g["scoredBy"]}
+        times, jpegs = goal_frames(video, g, label, dump_dir)
+        pred = detect_scorer_votes(jpegs, times, team, g["scoredBy"], votes=votes)
+        results.append({"score": g["score"], "times": times, "result": pred})
+        print(f"  {g['score']}: {pred['scorer_color']} {pred['scorer_votes']}/{pred['votes']}",
+              file=sys.stderr, flush=True)
+        if out_json:  # nach jedem Tor, damit ein Abbruch nichts verliert
+            save_results(out_json, meta, [r for r in results if r["result"]])
+    done = [r for r in results if r["result"]]
+    for r in results:
+        if not r["result"]:
+            print(f"{r['score']:>6} | (kein Label)")
+    return score_results(done, labels, conf_threshold, meta=meta)
 
 
 def main():
@@ -307,6 +546,10 @@ def main():
     ev.add_argument("--owner", required=True, help="Farbe=Seite, z.B. yellow=home,cyan=away")
     ev.add_argument("--no-labels", action="store_true", help="Marker nicht beschriften")
     ev.add_argument("--dump", default=None, help="Ordner für die gesendeten Frames")
+    ev.add_argument("--out", default=None, help="alle Antworten als JSON speichern")
+    rs = sub.add_parser("rescore", help="gespeicherte Antworten (--out) neu bewerten")
+    rs.add_argument("answers")
+    rs.add_argument("labels")
     fr = sub.add_parser("frames", help="nur die Frames erzeugen (ohne API-Aufruf)")
     fr.add_argument("video")
     fr.add_argument("goals")
@@ -315,7 +558,11 @@ def main():
     args = ap.parse_args()
 
     if args.cmd == "eval":
-        evaluate(args.video, args.goals, args.labels, _owner(args.owner), not args.no_labels, args.dump)
+        evaluate(args.video, args.goals, args.labels, _owner(args.owner), not args.no_labels,
+                 args.dump, out_json=args.out)
+    elif args.cmd == "rescore":
+        saved = json.load(open(args.answers))
+        score_results(saved["goals"], json.load(open(args.labels)), meta=saved)
     else:
         for g in json.load(open(args.goals)):
             if g.get("type", "goal") == "goal":

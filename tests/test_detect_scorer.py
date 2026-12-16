@@ -112,3 +112,131 @@ class Helpers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _p(scorer, assist="none", conf=0.6):
+    return {"scorer_color": scorer, "assist_color": assist, "confidence": conf,
+            "shot_frame": 3, "reason": scorer}
+
+
+class Vote(unittest.TestCase):
+    def test_unanimous_is_auto(self):
+        v = ds.vote([_p("pink", "cyan")] * 3, agree=0)
+        self.assertEqual((v["scorer_color"], v["scorer_votes"], v["votes"]), ("pink", 3, 3))
+        self.assertTrue(v["auto"])
+        self.assertEqual(v["assist_color"], "cyan")
+
+    def test_two_of_three_is_majority_but_not_auto(self):
+        v = ds.vote([_p("pink"), _p("cyan"), _p("pink")], agree=0)
+        self.assertEqual((v["scorer_color"], v["scorer_votes"]), ("pink", 2))
+        self.assertFalse(v["auto"])
+        self.assertTrue(ds.vote([_p("pink"), _p("cyan"), _p("pink")], agree=2)["auto"])
+
+    def test_tie_becomes_unknown(self):
+        v = ds.vote([_p("pink"), _p("cyan")], agree=0)
+        self.assertEqual(v["scorer_color"], "unknown")
+        self.assertFalse(v["auto"])
+
+    def test_unanimous_unknown_is_not_auto(self):
+        self.assertFalse(ds.vote([_p("unknown")] * 3, agree=0)["auto"])
+
+    def test_assist_counts_only_votes_backing_the_scorer(self):
+        v = ds.vote([_p("pink", "cyan"), _p("pink", "cyan"), _p("cyan", "pink")], agree=0)
+        self.assertEqual((v["assist_color"], v["assist_votes"]), ("cyan", 2))
+
+    def test_confidence_is_mean_of_backing_votes(self):
+        v = ds.vote([_p("pink", conf=0.5), _p("pink", conf=0.7), _p("cyan", conf=0.9)], agree=0)
+        self.assertAlmostEqual(v["confidence"], 0.6)
+        self.assertEqual(len(v["answers"]), 3)
+
+    def test_single_vote_behaves_like_one_call(self):
+        v = ds.vote([_p("pink", conf=0.4)], agree=0)
+        self.assertEqual(v["scorer_color"], "pink")
+        self.assertTrue(v["auto"])
+
+
+class ContentAndCost(unittest.TestCase):
+    def test_cache_point_on_last_block_only(self):
+        c = ds.build_content([b"a", b"b"], "prompt", cache=True)
+        self.assertEqual([b["type"] for b in c], ["image", "image", "text"])
+        self.assertEqual(c[-1]["cache_control"], {"type": "ephemeral"})
+        self.assertNotIn("cache_control", c[0])
+        self.assertNotIn("cache_control", ds.build_content([b"a"], "p")[-1])
+
+    def test_cost(self):
+        u = {"input": 1_000_000, "output": 100_000, "cache_write": 0, "cache_read": 1_000_000}
+        self.assertAlmostEqual(ds.cost_usd(u, "claude-sonnet-5-5"), 2.0 + 1.0 + 0.10)
+        self.assertIsNone(ds.cost_usd(u, "other-model"))
+
+
+class ScoreResults(unittest.TestCase):
+    def test_counts_majority_singles_assist_and_auto(self):
+        res = [{"score": "0:1", "result": ds.vote([_p("pink", "cyan")] * 3, agree=0)},
+               {"score": "1:1", "result": ds.vote([_p("cyan"), _p("pink"), _p("cyan")], agree=0)}]
+        labels = [{"score": "0:1", "scorer_color": "pink", "assist_color": "cyan"},
+                  {"score": "1:1", "scorer_color": "pink", "assist_color": "unknown"}]
+        lines = []
+        t = ds.score_results(res, labels, out=lines.append)
+        self.assertEqual((t["correct"], t["total"]), (1, 2))
+        self.assertEqual((t["single_ok"], t["single"]), (4, 6))
+        self.assertEqual((t["a_correct"], t["a_total"]), (1, 1))
+        self.assertEqual((t["auto_ok"], t["auto"]), (1, 1))
+        self.assertTrue(any("einstimmig" in l for l in lines))
+
+
+class Retry(unittest.TestCase):
+    def test_transient_error_is_retried_then_succeeds(self):
+        import anthropic
+        calls = []
+
+        def fn():
+            calls.append(1)
+            if len(calls) < 3:
+                raise anthropic.APIConnectionError(request=None)
+            return "ok"
+
+        waits = []
+        self.assertEqual(ds.call_with_retry(fn, attempts=3, waits=(1, 2), sleep=waits.append), "ok")
+        self.assertEqual((len(calls), waits), (3, [1, 2]))
+
+    def test_gives_up_after_last_attempt(self):
+        import anthropic
+
+        def fn():
+            raise anthropic.APIConnectionError(request=None)
+
+        with self.assertRaises(anthropic.APIConnectionError):
+            ds.call_with_retry(fn, attempts=2, waits=(0,), sleep=lambda _: None)
+
+    def test_other_errors_are_not_retried(self):
+        calls = []
+
+        def fn():
+            calls.append(1)
+            raise ValueError("bad")
+
+        with self.assertRaises(ValueError):
+            ds.call_with_retry(fn, sleep=lambda _: None)
+        self.assertEqual(len(calls), 1)
+
+
+class AssistRule(unittest.TestCase):
+    def test_majority_colour_is_auto(self):
+        v = ds.vote([_p("pink", "cyan"), _p("pink", "none"), _p("pink", "cyan")], agree=0)
+        self.assertTrue(v["assist_auto"])
+
+    def test_none_and_unknown_go_to_the_app(self):
+        self.assertFalse(ds.vote([_p("pink", "none")] * 3, agree=0)["assist_auto"])
+        self.assertFalse(ds.vote([_p("pink", "unknown")] * 3, agree=0)["assist_auto"])
+
+    def test_no_assist_auto_without_scorer_auto(self):
+        v = ds.vote([_p("pink", "cyan"), _p("pink", "cyan"), _p("cyan", "pink")], agree=0)
+        self.assertFalse(v["auto"])
+        self.assertFalse(v["assist_auto"])
+
+    def test_plurality_without_majority_is_not_auto(self):
+        preds = [_p("pink", "cyan"), _p("pink", "cyan"), _p("pink", "none"),
+                 _p("pink", "unknown"), _p("pink", "none")]
+        v = ds.vote(preds, agree=0)
+        self.assertEqual(v["assist_color"], "unknown")  # Gleichstand 2:2
+        self.assertFalse(v["assist_auto"])
