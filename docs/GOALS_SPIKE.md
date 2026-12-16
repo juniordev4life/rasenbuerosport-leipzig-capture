@@ -316,9 +316,15 @@ geprüft.
 
 ## Offene Fragen
 
-- Welche Farbe gehört zu welcher Person? Für beide Spiele aus der
-  App-Eingabe ableitbar (dieselbe Zuordnung); im Betrieb braucht es eine Zuordnung pro Spiel (dieselbe Frage
-  wie im Marker-Spike). Ohne Zuordnung bleibt „Tore pro Farbe“.
+- ~~Welche Farbe gehört zu welcher Person?~~ Gelöst 2026-12-16: Die App fragt
+  auf dem Spielplakat (ab drei echten Personen) nach der Controller-Farbe,
+  die API speichert sie in `game_players.controller_color` (Migration 029)
+  und gibt sie in `/recording/timeline` mit. `src/controller_owners.py`
+  übersetzt Farbe in Person; `detect_scorer.py eval/rescore --players`
+  nennt die Personen. Mit den gespeicherten Antworten beider Spiele ergibt
+  das Gelb 2, Lila 4, Cyan 2, Pink 4, wie die Wahrheit. Noch offen: Der
+  Vision-Schütze läuft nicht in der Live-Pipeline; dort steht die Farbe
+  bisher nur im Log.
 - Eigentore: Bisher kam keines vor. Der letzte Kontakt wäre dann ein Marker
   des Gegners. Die Logik sucht nur im Tor-Team und gäbe „kein Schütze“ zurück.
 - Darf das Vision-Modell im Pipeline-Lauf genutzt werden (Kosten, Key auf

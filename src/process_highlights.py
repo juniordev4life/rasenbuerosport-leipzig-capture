@@ -38,6 +38,7 @@ import tempfile
 import time
 import urllib.request
 
+from controller_owners import colour_owners, missing_colours
 from detect_skin import detect_skin_from_dir
 from make_highlights import FPS, extract_frames
 from paths import script
@@ -331,6 +332,25 @@ def finalize_if_pending(timeline, data, post, penalty_fields=None):
     finalized = api_post("/recording/finalize", body)
     if finalized:
         print(f"[pipeline] Spiel finalisiert: {finalized.get('score_home')}:{finalized.get('score_away')}")
+
+
+def log_controller_colours(players):
+    """Controller-Farben aus der App-Lobby ins Log (2v1/2v2). Noch ohne
+    Wirkung auf die Timeline: der Vision-Schütze (detect_scorer) läuft bisher
+    nur im Eval. So zeigt jeder Live-Lauf, ob die Farben ankommen.
+
+    @param {object[]} players - Aufstellung aus /recording/timeline
+    @returns {dict} Farbe -> Username
+    @example
+    log_controller_colours(players)  # [pipeline] Controller-Farben: pink=Jay, ...
+    """
+    owners = {c: p.get("username") or p.get("player_id")
+              for c, p in colour_owners(players).items()}
+    missing = [p.get("username") or p.get("player_id") for p in missing_colours(players)]
+    print("[pipeline] Controller-Farben: "
+          + (", ".join(f"{c}={n}" for c, n in owners.items()) or "keine")
+          + (f" (ohne Farbe: {', '.join(missing)})" if missing else ""))
+    return owners
 
 
 def detect_hud_goals(base, app_path, players):
@@ -687,6 +707,8 @@ def main():
     players = (data or {}).get("players") or []
     is_1v1 = (sum(1 for p in players if p.get("team") == "home") == 1
               and sum(1 for p in players if p.get("team") == "away") == 1)
+    if len(players) >= 3:   # wie needsControllerColors in der App
+        log_controller_colours(players)
 
     # Torquelle nach Prioritaet: Taps (autoritativ) > 1v1 HUD-nativ (Option B,
     # scroll-unabhaengig, jedes Tor ueber die Live-Anstosstafeln) > Events-Screen-
