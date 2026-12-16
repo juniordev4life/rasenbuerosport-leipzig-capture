@@ -50,6 +50,8 @@ Schützenerkennung.
   Vorlage nur bei Mehrheit für eine Farbe, Frames ab
   `netTime` aus `goal_parser.py`). eval-Modus misst
   die Trefferquote gegen Wahrheits-Labels (`fixtures/scorer_labels_*.json`).
+  `--players` (Aufstellung aus `/recording/timeline`) ersetzt `--owner` und
+  ordnet Tore über `controller_owners.py` Personen zu (Farbe aus der App-Lobby).
   Läuft erst mit API-Anmeldung; Stand in `docs/GOALS_SPIKE.md` Abschnitt 5.
 
 ## Pipeline starten (Beispiel)

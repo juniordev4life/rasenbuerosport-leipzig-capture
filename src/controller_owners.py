@@ -11,6 +11,10 @@ sie in /recording/timeline mit der Aufstellung zurück:
 Hier steckt nur die reine Zuordnung, ohne Video und ohne API-Aufruf.
 """
 
+# Dieselben vier Werte wie CONTROLLER_COLORS in der API
+# (src/constants/controller.constants.js) und der App
+# (src/lib/utils/controllerColors.utils.js); Reihenfolge hier wie in
+# detect_scorer.COLOURS, sie hat keine Bedeutung.
 COLOURS = ("yellow", "purple", "cyan", "pink")
 
 
