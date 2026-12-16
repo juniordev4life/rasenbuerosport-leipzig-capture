@@ -40,8 +40,9 @@ Agent-Endpoints: Shared Secret im Header `X-Agent-Secret`, api-seitig env
        -> data: { game_id, result_type, pending, score_timeline: [...],
                   players: [{player_id, team, username}] }
        Torliste (App-Taps) + Aufstellung — holt process_highlights vor dem
-       Pipeline-Lauf. Anker-Modus nutzt die Torliste; die Aufstellung dient
-       der 1v1-Schützen-Zuordnung im Zero-Tracking-Fall.
+       Pipeline-Lauf. Anker-Modus nutzt die Torliste; die Aufstellung (mit
+       controller_color) dient der Schützen-Zuordnung im Zero-Tracking-Fall:
+       1v1 über die Seite, 2v1/2v2 über die Controller-Farbe.
 
   POST /api/v1/recording/finalize   body: { game_id, score_timeline }
        Zero-Tracking: traegt die aus dem Events-Screen extrahierte Timeline
