@@ -132,6 +132,15 @@ LOCAL_COMMAND_FILE=command.json venv/bin/python src/office_agent.py
    beiden Seiten (vorher Heim 0-4 / Gast 0-2, 8 wurde als 0 gelesen). Damit
    liegen alle Anstoß-Tafeln dieses Spiels lesbar vor. cross_nation bleibt
    bei 0-7, bis eine cross-Aufnahme 8 oder 9 zeigt.
+   1v1-Tafel-Modus (build_hud_timeline, Option B) 2026-12-16 an allen sechs
+   Aufnahmen gegen die Wahrheit geprüft (fixtures/truth_goals_*.json):
+   44/44 Tore richtig. Drei Fixes dafür: (1) Start ohne 0:0-Tafel (8f4eec34
+   und 19313e64 beginnen nach dem Anstoß -> vorher Abbruch und Rückfall auf
+   den unvollständigen Events-Tab), (2) gelesener Stand vor Diff (Premier-
+   Zusammenfassungen ergaben 3 Phantomtore, 10:10 statt 8:9), (3) cross-
+   Minuten mit psm 8 und 7 gegengelesen (11' wurde als 1' gelesen, 21'/61'/
+   71' gar nicht). Premier-Minuten: 13/17, keine falsch. OFFEN:
+   build_anchor_timeline (Highlights-Anker) verlangt ebenfalls eine 0:0-Tafel.
 5. ERLEDIGT (MVP, Vision-only): Highlights verdrahtet. Nach dem Stop startet der
    Agent `process_highlights.py` (eigener Prozess): `make_highlights` → Reel →
    `gsutil cp -a public-read` nach `gs://$GCS_BUCKET/$HIGHLIGHTS_PREFIX/<gameId>.mp4`

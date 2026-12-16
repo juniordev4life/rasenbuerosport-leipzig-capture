@@ -1,0 +1,129 @@
+{
+ "game": "19313e64",
+ "source": "Anstoß-Tafeln der Aufnahme (Premier-Skin, Name + Minute), vom Nutzer am 2026-12-16 bestätigt",
+ "final_score": {
+  "home": 8,
+  "away": 9
+ },
+ "goals": [
+  {
+   "home": 1,
+   "away": 0,
+   "team": "home",
+   "minute": 9,
+   "scorer": "Jackson"
+  },
+  {
+   "home": 1,
+   "away": 1,
+   "team": "away",
+   "minute": 13,
+   "scorer": "Gibbs-White"
+  },
+  {
+   "home": 2,
+   "away": 1,
+   "team": "home",
+   "minute": 15,
+   "scorer": "Jackson"
+  },
+  {
+   "home": 3,
+   "away": 1,
+   "team": "home",
+   "minute": 17,
+   "scorer": "Buendía"
+  },
+  {
+   "home": 3,
+   "away": 2,
+   "team": "away",
+   "minute": 26,
+   "scorer": "Delap"
+  },
+  {
+   "home": 3,
+   "away": 3,
+   "team": "away",
+   "minute": 30,
+   "scorer": "Hudson-Odoi"
+  },
+  {
+   "home": 4,
+   "away": 3,
+   "team": "home",
+   "minute": 36,
+   "scorer": "Jackson"
+  },
+  {
+   "home": 4,
+   "away": 4,
+   "team": "away",
+   "minute": 45,
+   "scorer": "Kalimuendo"
+  },
+  {
+   "home": 5,
+   "away": 4,
+   "team": "home",
+   "minute": 56,
+   "scorer": "Buendía"
+  },
+  {
+   "home": 5,
+   "away": 5,
+   "team": "away",
+   "minute": 67,
+   "scorer": "Gibbs-White"
+  },
+  {
+   "home": 6,
+   "away": 5,
+   "team": "home",
+   "minute": 72,
+   "scorer": "Manzambi"
+  },
+  {
+   "home": 6,
+   "away": 6,
+   "team": "away",
+   "minute": 74,
+   "scorer": "Kalimuendo"
+  },
+  {
+   "home": 7,
+   "away": 6,
+   "team": "home",
+   "minute": 102,
+   "scorer": "Jackson"
+  },
+  {
+   "home": 7,
+   "away": 7,
+   "team": "away",
+   "minute": 105,
+   "scorer": "Gibbs-White"
+  },
+  {
+   "home": 7,
+   "away": 8,
+   "team": "away",
+   "minute": 108,
+   "scorer": "Delap"
+  },
+  {
+   "home": 8,
+   "away": 8,
+   "team": "home",
+   "minute": 120,
+   "scorer": "McGinn"
+  },
+  {
+   "home": 8,
+   "away": 9,
+   "team": "away",
+   "minute": 120,
+   "scorer": "Gibbs-White"
+  }
+ ]
+}

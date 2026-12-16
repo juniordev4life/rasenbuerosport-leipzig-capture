@@ -133,6 +133,9 @@ HUD_PROFILES = {
         },
         "minute": {
             "mode": "digit",
+            # psm 8 verliert die "1" vor dem Apostroph (11'->1', 61'->6'); die
+            # 1v1-Tafel-Erkennung liest darum zusaetzlich mit psm 7 gegen, siehe
+            # build_hud_timeline.read_digit_minute.
             "home": (480, 985, 56, 28, "otsu", 8),    # "43'" unter Foto links
             "away": (1383, 985, 55, 28, "otsu", 8),   # "84'" unter Foto rechts
         },

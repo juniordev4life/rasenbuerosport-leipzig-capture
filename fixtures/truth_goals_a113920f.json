@@ -1,0 +1,45 @@
+{
+ "game": "a113920f",
+ "source": "Anstoß-Tafeln der Aufnahme (cross_nation-Skin, nur Minute; Namen 1-3 aus dem Events-Tab, 4-5 unbekannt), vom Nutzer am 2026-12-16 bestätigt",
+ "final_score": {
+  "home": 2,
+  "away": 3
+ },
+ "goals": [
+  {
+   "home": 0,
+   "away": 1,
+   "team": "away",
+   "minute": 6,
+   "scorer": "Gyökeres"
+  },
+  {
+   "home": 0,
+   "away": 2,
+   "team": "away",
+   "minute": 32,
+   "scorer": "Saka"
+  },
+  {
+   "home": 0,
+   "away": 3,
+   "team": "away",
+   "minute": 42,
+   "scorer": "Saka"
+  },
+  {
+   "home": 1,
+   "away": 3,
+   "team": "home",
+   "minute": 61,
+   "scorer": null
+  },
+  {
+   "home": 2,
+   "away": 3,
+   "team": "home",
+   "minute": 87,
+   "scorer": null
+  }
+ ]
+}

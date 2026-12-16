@@ -9,7 +9,17 @@ veraendert hat, ist die Torseite. Das hat kein Ziffern-Limit (auch zweistellig)
 und filtert Zusammenfassungs-/Halbzeit-Tafeln automatisch (kein Diff -> kein Tor).
 
 Der laufende Stand wird durch Hochzaehlen der getroffenen Seite rekonstruiert
-(Start 0:0). Die Minute kommt aus der Tafel (Rezept wie build_anchor_timeline).
+(Start 0:0; startet die Aufnahme nach dem Anstoss, ab dem Stand der ersten
+lesbaren Tafel). Ist der Stand einer Tafel per Ziffern-Template lesbar, hat er
+Vorrang vor dem Diff: gleicher Stand = Zusammenfassung, ein Tor mehr = Seite.
+Die Minute kommt aus der Tafel (Rezept wie build_anchor_timeline, bei cross_nation
+mit psm 8 und 7 gegengelesen, siehe board_minute.py).
+
+Stand 2026-12-16 an sechs Aufnahmen (fc27_1, fc27_2, 8f4eec34, 73cc5e91,
+a113920f, 19313e64): 44/44 Tore mit richtiger Seite und richtigem Stand, keine
+Phantomtore. Minuten: cross_nation 27/27 gelesen, alle ueberpruefbaren richtig;
+premier 13/17 (keine falsche, 3 OCR-Luecken, eine gleiche Minute 120' faellt
+an der API-Chronologie raus).
 Der Schuetze ist bei 1v1 der EINZIGE Spieler der Seite (aus PLAYERS); bei
 mehreren bleibt er offen (dann ist Option B nicht zustaendig — 2v2 nutzt weiter
 die Events-Seite).
@@ -32,6 +42,7 @@ import re
 import cv2
 import pytesseract
 
+from board_minute import pick_digit_minute
 from hud_profiles import HUD_PROFILES
 
 FRAMES_DIR = os.environ.get("FRAMES_DIR", "frames")
@@ -93,14 +104,37 @@ def _match_digit(crop_gray, templates, threshold):
 _TEMPLATES = _load_templates(SCORE["templates"])
 
 
-def read_score_00(img):
-    """True, wenn der Stand sicher 0:0 ist (Anstosstafel zur Selbstkalibrierung)."""
+def read_score(img):
+    """Stand der Tafel per Ziffern-Template, (heim, gast) oder None, wenn eine
+    Seite nicht sicher lesbar ist (keine Tafel, Animation, Ziffer ohne Template)."""
     home_t, away_t = _TEMPLATES
     hx, hy, hw, hh = SCORE["home_region"]
     ax, ay, aw, ah = SCORE["away_region"]
     h = _match_digit(cv2.cvtColor(img[hy:hy + hh, hx:hx + hw], cv2.COLOR_BGR2GRAY), home_t, SCORE["threshold"])
     a = _match_digit(cv2.cvtColor(img[ay:ay + ah, ax:ax + aw], cv2.COLOR_BGR2GRAY), away_t, SCORE["threshold"])
-    return h == 0 and a == 0
+    return (h, a) if h is not None and a is not None else None
+
+
+def find_first_board(limit, want=None):
+    """Erste Tafel, die MIN_STABLE Frames lang denselben Stand zeigt.
+
+    want=(0, 0) sucht nur die Anstosstafel. Ohne want zaehlt jeder lesbare
+    Stand: Faengt die Aufnahme erst nach dem Anstoss an (beobachtet: 8f4eec34
+    ab 0:1, 19313e64 ab 1:0), gibt es keine 0:0-Tafel, aber die erste Tor-Tafel
+    taugt genauso als Anker, und ihr Stand ist der Ausgangsstand.
+    Gibt (frame_index, (heim, gast)) oder (None, None) zurueck."""
+    streak, last = 0, None
+    for i in range(min(len(frames), limit)):
+        img = cv2.imread(os.path.join(FRAMES_DIR, frames[i]))
+        score = read_score(img) if img is not None else None
+        if score is not None and (want is None or score == want):
+            streak = streak + 1 if score == last else 1
+            last = score
+            if streak >= MIN_STABLE:
+                return i - streak + 1, score
+        else:
+            streak, last = 0, None
+    return None, None
 
 
 def score_region_gray(img, side):
@@ -135,6 +169,15 @@ def _read(thresh, psm, whitelist="0123456789"):
     return pytesseract.image_to_string(thresh, config=config).strip()
 
 
+def read_digit_minute(crop, method, psm):
+    """Minute aus einer engen "MM'"-Region (mode "digit"), psm 8 und 7 gegengelesen."""
+    thresh = _threshold(crop, method)
+    word = "".join(re.findall(r"\d", _read(thresh, psm)))
+    line = "".join(re.findall(r"\d", _read(thresh, 7))) if psm != 7 else word
+    text = pick_digit_minute(word, line)
+    return int(text) if text and 1 <= int(text) <= 120 else None
+
+
 def read_board_minute(img):
     """Tor-Minute der Tafel (Heim- und Gast-Region, je Otsu + Roh-Fallback)."""
     mn = PROFILE["minute"]
@@ -149,6 +192,10 @@ def read_board_minute(img):
         if crop.size == 0:  # Region ausserhalb des Frames
             continue
         try:
+            if mode == "digit":
+                value = read_digit_minute(crop, method, psm)
+                if value is not None:
+                    return value
             raw = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
             for text in (_read(_threshold(crop, method), psm, whitelist),
                          pytesseract.image_to_string(raw, config=f"--psm {psm} -c tessedit_char_whitelist=0123456789").strip()):
@@ -175,20 +222,17 @@ frames = sorted(f for f in os.listdir(FRAMES_DIR) if f.endswith(".png"))
 if not frames:
     raise SystemExit(f"Keine Frames in {FRAMES_DIR}.")
 
-# 1) Kickoff 0:0 finden -> Anker selbstkalibrieren
-kickoff_idx, streak = None, 0
-for i in range(min(len(frames), int(KICKOFF_SCAN_SECONDS * FPS))):
-    img = cv2.imread(os.path.join(FRAMES_DIR, frames[i]))
-    if img is not None and read_score_00(img):
-        streak += 1
-        if streak >= MIN_STABLE:
-            kickoff_idx = i - streak + 1
-            break
-    else:
-        streak = 0
+# 1) Kickoff 0:0 finden -> Anker selbstkalibrieren. Ohne 0:0-Tafel (Aufnahme
+#    startet nach dem Anstoss) die erste lesbare Tafel nehmen; ihr Stand ist dann
+#    der Ausgangsstand und wird unten als Tor(e) verbucht.
+kickoff_idx, start_score = find_first_board(int(KICKOFF_SCAN_SECONDS * FPS), want=(0, 0))
 if kickoff_idx is None:
-    raise SystemExit(f"Keine stabile 0:0-Anstosstafel in den ersten {KICKOFF_SCAN_SECONDS}s — "
-                     "Anker nicht kalibrierbar (HUD_PROFILE korrekt?).")
+    kickoff_idx, start_score = find_first_board(len(frames))
+    if kickoff_idx is None:
+        raise SystemExit("Keine lesbare Anstosstafel in der Aufnahme — "
+                         "Anker nicht kalibrierbar (HUD_PROFILE korrekt?).")
+    print(f"Keine 0:0-Tafel in den ersten {KICKOFF_SCAN_SECONDS}s — Start bei der ersten "
+          f"lesbaren Tafel {start_score[0]}:{start_score[1]} (Sek {round(kickoff_idx / FPS)}).")
 
 ax, ay, aw, ah = CALIB["anchor_region"]
 anchor = cv2.cvtColor(cv2.imread(os.path.join(FRAMES_DIR, frames[kickoff_idx]))[ay:ay + ah, ax:ax + aw],
@@ -219,7 +263,56 @@ start = next((k for k, b in enumerate(boards) if b["isKickoff"]), 0)
 timeline, skipped = [], []
 prev_home_reg = score_region_gray(cv2.imread(os.path.join(FRAMES_DIR, frames[boards[start]["mid"]])), "home")
 prev_away_reg = score_region_gray(cv2.imread(os.path.join(FRAMES_DIR, frames[boards[start]["mid"]])), "away")
+def block_minute(b):
+    """Minute ueber den Block verteilt lesen, haeufigster Wert (oder None)."""
+    minutes = []
+    for k in sorted({b["i"], b["i"] + 1, b["mid"], max(b["i"], b["j"] - 2), max(b["i"], b["j"] - 1)}):
+        if k >= b["j"]:
+            continue
+        m = read_board_minute(cv2.imread(os.path.join(FRAMES_DIR, frames[k])))
+        if m is not None:
+            minutes.append(m)
+    return max(set(minutes), key=minutes.count) if minutes else None
+
+
+def block_score(b):
+    """Haeufigster lesbarer Stand im Block (oder None, wenn nie lesbar)."""
+    reads = []
+    for k in range(b["i"], b["j"]):
+        img = cv2.imread(os.path.join(FRAMES_DIR, frames[k]))
+        score = read_score(img) if img is not None else None
+        if score is not None:
+            reads.append(score)
+    return max(set(reads), key=reads.count) if reads else None
+
+
+def goal_entry(team, h, a, minute, b, diff):
+    pid, name = lone_player(team)
+    entry = {"home": h, "away": a, "team": team, "minute": minute,
+             "period": "regular", "stoppage": 0, "event_type": "goal",
+             "videoSecond": b["videoSecond"], "diff": diff}
+    if pid:
+        entry["scored_by"] = pid
+    if name:
+        entry["scored_by_name"] = name
+    return entry
+
+
+# Ausgangsstand != 0:0 (Aufnahme startete nach dem Anstoss): die Tore davor
+# verbuchen. Bei genau einem Tor ist die erste Tafel dessen Tor-Tafel (Seite
+# und Minute bekannt); bei mehreren ist nicht zu sagen, welches Tor die Tafel
+# zeigt -> alle ohne Minute, Heim vor Gast.
 h, a = 0, 0
+first = boards[start]
+if start_score[0] + start_score[1] == 1:
+    team = "home" if start_score[0] else "away"
+    h, a = start_score
+    timeline.append(goal_entry(team, h, a, block_minute(first), first, None))
+else:
+    for team, count in (("home", start_score[0]), ("away", start_score[1])):
+        for _ in range(count):
+            h, a = (h + 1, a) if team == "home" else (h, a + 1)
+            timeline.append(goal_entry(team, h, a, None, first, None))
 
 for b in boards[start + 1:]:
     img = cv2.imread(os.path.join(FRAMES_DIR, frames[b["mid"]]))
@@ -228,37 +321,33 @@ for b in boards[start + 1:]:
     hd = float(cv2.absdiff(home_reg, prev_home_reg).mean())
     ad = float(cv2.absdiff(away_reg, prev_away_reg).mean())
     prev_home_reg, prev_away_reg = home_reg, away_reg
-    if max(hd, ad) < SIDE_DIFF_MIN:
+    # Lesbarer Stand entscheidet vor dem Diff: Premier-Zusammenfassungstafeln
+    # (Halbzeit/90', mit Torliste darunter) kommen auf Diffs von 10-13 und lagen
+    # damit ueber SIDE_DIFF_MIN -> drei Phantomtore in 19313e64. Zeigt die Tafel
+    # lesbar den bisherigen Stand, ist es kein Tor; zeigt sie genau ein Tor mehr,
+    # steht die Seite fest. Sonst (unlesbar, Sprung) gilt der Diff wie bisher.
+    read = block_score(b)
+    if read == (h, a):
+        skipped.append({**b, "reason": f"Stand gelesen {h}:{a}, unveraendert — Summary/Halbzeit"})
+        continue
+    if read in ((h + 1, a), (h, a + 1)):
+        team = "home" if read[0] > h else "away"
+    elif max(hd, ad) < SIDE_DIFF_MIN:
         skipped.append({**b, "reason": f"keine Stand-Aenderung (h={hd:.1f} a={ad:.1f}) — Summary/Halbzeit"})
         continue
-    team = "home" if hd >= ad else "away"
+    else:
+        team = "home" if hd >= ad else "away"
     if team == "home":
         h += 1
     else:
         a += 1
-    # Minute ueber den Block verteilt lesen, haeufigster Wert
-    minutes = []
-    for k in sorted({b["i"], b["i"] + 1, b["mid"], max(b["i"], b["j"] - 2), max(b["i"], b["j"] - 1)}):
-        if k >= b["j"]:
-            continue
-        m = read_board_minute(cv2.imread(os.path.join(FRAMES_DIR, frames[k])))
-        if m is not None:
-            minutes.append(m)
-    minute = max(set(minutes), key=minutes.count) if minutes else None
-    pid, name = lone_player(team)
-    entry = {"home": h, "away": a, "team": team, "minute": minute,
-             "period": "regular", "stoppage": 0, "event_type": "goal",
-             "videoSecond": b["videoSecond"], "diff": {"home": round(hd, 1), "away": round(ad, 1)}}
-    if pid:
-        entry["scored_by"] = pid
-    if name:
-        entry["scored_by_name"] = name
-    timeline.append(entry)
+    timeline.append(goal_entry(team, h, a, block_minute(b), b, {"home": round(hd, 1), "away": round(ad, 1)}))
 
 # Minuten plausibilisieren: streng aufsteigend, Ausreisser auf None. Schuetzt das
-# Finalize (validateScoreTimeline verlangt Chronologie fuer Eintraege MIT Minute)
-# und wirft OCR-Faulleser raus. Die Minute ist nur Deko — ein Tor ohne Minute
-# zaehlt weiter fuer Stand/ELO; im Overlay/Timeline bleibt die Minute dann leer.
+# Finalize (validateScoreTimeline verlangt STRENGE Chronologie fuer Eintraege MIT
+# Minute, gleiche Minute -> 400) und wirft OCR-Faulleser raus. Zwei Tore in einer
+# Minute (19313e64: 8:8 und 8:9, beide 120') verlieren darum die zweite Minute.
+# Die Minute ist nur Deko — ein Tor ohne Minute zaehlt weiter fuer Stand/ELO.
 last_min = 0
 for e in timeline:
     m = e["minute"]
@@ -280,7 +369,8 @@ print(f"Ausgabe:           {OUT}\n")
 print(f"{'Sek':>5} {'Stand':>6} {'Seite':>5} {'Min':>4} {'home-diff':>9} {'away-diff':>9}  Schuetze")
 for e in timeline:
     mn = f"{e['minute']}'" if e["minute"] is not None else "?'"
+    diff = e["diff"] or {"home": "-", "away": "-"}  # Ausgangsstand-Tore haben keinen Diff
     print(f"{e['videoSecond']:>5} {e['home']}:{e['away']:>3} {e['team']:>5} {mn:>4} "
-          f"{e['diff']['home']:>9} {e['diff']['away']:>9}  {e.get('scored_by_name', '(offen)')}")
+          f"{diff['home']:>9} {diff['away']:>9}  {e.get('scored_by_name', '(offen)')}")
 for b in skipped:
     print(f"  uebersprungen Sek {b['videoSecond']}: {b['reason']}")
